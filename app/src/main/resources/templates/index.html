@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page(title='Minecraft Server Info',
+          description='국내 마인크래프트 서버의 실시간 접속자, 순위, 버전 분포를 1분마다 모아 보여 줍니다.',
+          content=~{::main}, charts=true)}">
+<head><title>Minecraft Server Info</title></head>
+<body>
+<main>
+    <div class="page-head">
+        <div>
+            <h1 class="page-title">Minecraft Server Info</h1>
+            <p class="page-sub">국내 마인크래프트 서버 접속자 수집·통계</p>
+        </div>
+        <span class="pill hide-sm" th:if="${home.lastRound != null}">
+            <svg th:replace="~{fragments/icons :: icon('clock')}"></svg>
+            <span th:text="|마지막 갱신 ${@fmt.time(home.lastRound)}|">마지막 갱신</span></span>
+    </div>
+
+    <div class="alert alert-success notice" role="status" th:if="${param.deleted != null}">탈퇴가 완료되었습니다.</div>
+
+    <div class="alert alert-dismissible alert-warning notice" th:each="notice : ${home.notices}">
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="닫기"></button>
+        <strong>공지</strong> <span th:text="${notice}">공지</span>
+    </div>
+
+    <div class="tiles">
+        <div class="tile">
+            <div class="tile-head">전체 동시 접속자 <svg th:replace="~{fragments/icons :: icon('users')}"></svg></div>
+            <div class="tile-value" th:text="|${@fmt.num(home.totalPlayers)}명|">0명</div>
+            <div class="tile-sub" th:text="|온라인 서버 ${@fmt.num(home.onlineServers)}개 합계|">-</div>
+        </div>
+        <div class="tile">
+            <div class="tile-head">등록된 서버 <svg th:replace="~{fragments/icons :: icon('server')}"></svg></div>
+            <div class="tile-value" th:text="|${@fmt.num(home.serverCount)}개|">0개</div>
+            <div class="tile-sub" th:text="|온라인 ${@fmt.num(home.onlineServers)}개|">-</div>
+        </div>
+        <div class="tile">
+            <div class="tile-head">오늘 최고 <svg th:replace="~{fragments/icons :: icon('trend')}"></svg></div>
+            <div class="tile-value" th:text="${home.peakToday == null ? '-' : @fmt.num(home.peakToday.players) + '명'}">0명</div>
+            <div class="tile-sub" th:text="${home.peakYesterday == null ? '어제 기록 없음' : '어제 ' + @fmt.num(home.peakYesterday.players) + '명'}">어제</div>
+        </div>
+        <div class="tile">
+            <div class="tile-head">역대 최고 <svg th:replace="~{fragments/icons :: icon('trophy')}"></svg></div>
+            <div class="tile-value" th:text="${home.peakAllTime == null ? '-' : @fmt.num(home.peakAllTime.players) + '명'}">0명</div>
+            <div class="tile-sub" th:text="${@fmt.time(home.peakAllTime?.at)}">-</div>
+        </div>
+    </div>
+
+    <div class="grid-2">
+        <section class="panel">
+            <div class="panel-head">
+                <h2>전체 동시 접속자</h2>
+                <span class="panel-note">최근 24시간 · 5분 단위 최고값</span>
+            </div>
+            <canvas th:if="${home.chartJson != null}" data-chart-type="line" role="img"
+                    th:data-chart="${home.chartJson}"
+                    th:with="chartLabel=|최근 24시간 전체 동시 접속자 그래프. 지금 ${@fmt.num(home.totalPlayers)}명|"
+                    th:aria-label="${chartLabel}"></canvas>
+            <p class="empty" th:if="${home.chartJson == null}">아직 수집된 기록이 없습니다.</p>
+        </section>
+        <section class="panel">
+            <div class="panel-head">
+                <h2>버전 분포</h2>
+                <span class="panel-note">온라인 서버 · 프로토콜 기준</span>
+            </div>
+            <ul class="shares" th:if="${!home.versionShares.isEmpty()}">
+                <li th:each="v : ${home.versionShares}">
+                    <div class="share-row">
+                        <span class="share-name" th:text="${v.name}">1.21.4</span>
+                        <span class="share-value" th:text="|${v.servers}/${home.onlineServers}|">1/4</span></div>
+                    <div class="bar" th:classappend="${v.proxy} ? 'bar-muted'"><span th:style="|width: ${v.percent}%|"></span></div>
+                </li>
+            </ul>
+            <p class="empty" th:if="${home.versionShares.isEmpty()}">온라인 서버가 없습니다.</p>
+
+            <p class="panel-foot">Velocity·BungeeCord 같은 프록시는 여러 버전으로 접속할 수 있어 따로 묶습니다.</p>
+        </section>
+    </div>
+
+    <div class="grid-2">
+        <section class="panel">
+            <div class="panel-head">
+                <h2>실시간 순위</h2>
+                <a class="panel-link" th:href="@{/rank/players}">전체 보기</a>
+            </div>
+            <table class="table data-table mb-0" th:if="${!top.isEmpty()}">
+                <thead><tr><th class="col-rank">#</th><th>서버</th><th class="text-end">접속자</th>
+                    <th class="text-end d-none d-md-table-cell">점유율</th><th class="d-none d-md-table-cell">버전</th></tr></thead>
+                <tbody>
+                <tr th:each="e : ${top}" th:with="s=${e.server}" th:attr="data-href=@{/server/{name}(name=${s.name})}">
+                    <td class="col-rank" th:text="${e.rank}">1</td>
+                    <td><a class="server-link" th:href="@{/server/{name}(name=${s.name})}">
+                        <img th:if="${s.hasFavicon}" th:src="@{/icon/{id}.png(id=${s.id})}" width="24" height="24" alt="" loading="lazy">
+                        <span th:text="${s.displayName}">서버</span></a></td>
+                    <td class="text-end num" th:text="|${@fmt.num(s.players)}명|">0명</td>
+                    <td class="text-end num d-none d-md-table-cell" th:text="${@fmt.pct(s.share)}">0%</td>
+                    <td class="d-none d-md-table-cell"><span class="chip" th:text="${s.proxy ? '프록시' : s.versionName}">-</span></td>
+                </tr>
+                </tbody>
+            </table>
+            <p class="empty" th:if="${top.isEmpty()}">온라인 서버가 없습니다.</p>
+        </section>
+        <section class="panel">
+            <div class="panel-head">
+                <h2>수집 현황</h2>
+                <svg th:replace="~{fragments/icons :: icon('database')}"></svg>
+            </div>
+            <dl class="facts">
+                <div><dt>수집 대상</dt><dd th:text="|서버 ${@fmt.num(home.serverCount)}개|">-</dd></div>
+                <div><dt>수집 주기</dt><dd th:text="|${collectorStatus.intervalLabel}마다|">1분마다</dd></div>
+                <div><dt>마지막 수집</dt><dd th:text="${@fmt.time(home.lastRound)}">-</dd></div>
+                <div><dt>기록 시작</dt><dd th:text="${home.recordingSince ?: '-'}">-</dd></div>
+                <div><dt>보관</dt><dd>1분 기록 30일 · 시간별 약 400일 · 일별 영구</dd></div>
+            </dl>
+        </section>
+    </div>
+</main>
+</body>
+</html>

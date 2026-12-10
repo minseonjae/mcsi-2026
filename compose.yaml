@@ -1,0 +1,79 @@
+# 앱 + MariaDB. `.env` 를 채운 뒤 `docker compose up -d --build`
+name: mcsi # 폴더 이름과 상관없이 같은 컨테이너·네트워크를 쓰도록 고정
+# 비밀번호는 같은 폴더의 .env 에 (.env.example 참고)
+
+# 컨테이너 로그는 10MB 씩 5개까지만 남긴다 (넘으면 오래된 것부터 지움)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  app:
+    build: ./app
+    container_name: mcsi-app
+    environment:
+      DB_HOST: mariadb
+      DB_NAME: mcsi
+      DB_USER: mcsi
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD 를 .env 에 설정하세요}
+      # 서버 추가: 셋 중 하나라도 비어 있으면 추가 기능이 닫힌다
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      KISA_API_KEY: ${KISA_API_KEY:-}
+      # 구글 로그인: 키가 없으면 로그인 화면에 "준비 중"이 나온다
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # 유료 안내 화면의 가격 문구 (예: 월 3,000원). 비어 있으면 "가격 미정"
+      PREMIUM_PRICE: ${PREMIUM_PRICE:-}
+      # 관리자: 비밀번호가 비어 있거나 12자보다 짧으면 로그인이 막힌다
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # 로컬 미리보기에서만 false 로 (Cloudflare 를 거치지 않아 국가 헤더가 없음)
+      MCSI_ADD_REQUIREKOREANVISITOR: ${MCSI_ADD_REQUIREKOREANVISITOR:-true}
+    ports:
+      # 앞단 프록시(NPM 등)에서 이 포트로 연결.
+      # 운영에서는 이 포트에 앞단 프록시만 닿도록 막아 두세요 (방화벽 등). 방문자 IP·국가를 프록시 헤더로 판단하기 때문
+      - "8086:8080"
+    # 메모리 한도. 자바 힙은 이 값의 75% (Dockerfile). 서버 사양에 맞게 조정
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/actuator/health/readiness"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # DB 마이그레이션 등으로 시작이 늦을 수 있음 (그동안의 실패는 세지 않음)
+      start_period: 60s
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    logging: *logging
+    restart: unless-stopped
+
+  mariadb:
+    image: mariadb:12.3
+    container_name: mcsi-mariadb
+    environment:
+      MARIADB_DATABASE: mcsi
+      MARIADB_USER: mcsi
+      MARIADB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD 를 .env 에 설정하세요}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD 를 .env 에 설정하세요}
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - ./data/mariadb:/var/lib/mysql
+    # 메모리 한도. 서버 사양에 맞게 조정
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      # 첫 실행이나 데이터 폴더를 옮긴 직후엔 권한 정리 등으로 몇 분 걸릴 수 있음 (그동안의 실패는 세지 않음)
+      start_period: 5m
+    # 외부로 포트를 열지 않음 (앱 컨테이너만 접근)
+    logging: *logging
+    restart: unless-stopped

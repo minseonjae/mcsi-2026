@@ -1,0 +1,607 @@
+package info.mcserver.web;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+import info.mcserver.MutableClock;
+import info.mcserver.TestcontainersConfig;
+import info.mcserver.collector.CollectorService;
+import info.mcserver.ping.FakeMinecraftServer;
+import info.mcserver.ping.FakeMinecraftServer.Mode;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "mcsi.collector.enabled=false",
+        "mcsi.collector.timeout=PT0.3S"
+})
+@Import({TestcontainersConfig.class, WebIntegrationTest.ClockConfig.class})
+class WebIntegrationTest {
+
+    /** 서울 2026-12-08 12:00 */
+    static final Instant NOON_KST = Instant.parse("2026-12-08T03:00:00Z");
+
+    /** 1x1 PNG */
+    static final String PNG = "data:image/png;base64,"
+            + "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+    @TestConfiguration
+    static class ClockConfig {
+        @Bean
+        @Primary
+        MutableClock testClock() {
+            return new MutableClock(NOON_KST);
+        }
+    }
+
+    @Value("${local.server.port}") int port;
+    @Autowired CollectorService collector;
+    @Autowired SiteCache cache;
+    @Autowired JdbcClient jdbc;
+    @Autowired MutableClock clock;
+    @Autowired info.mcserver.web.visitor.VisitorCounter visitors;
+    @Autowired info.mcserver.McsiProperties props;
+    @Autowired SiteQueries queries;
+
+    final HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+    FakeMinecraftServer big;
+    FakeMinecraftServer small;
+    FakeMinecraftServer bannedServer;
+
+    @BeforeEach
+    void setUp() throws IOException {
+        jdbc.sql("DELETE FROM global_snapshots").update();
+        jdbc.sql("DELETE FROM notices").update();
+        jdbc.sql("DELETE FROM servers").update();
+        clock.set(NOON_KST);
+
+        big = new FakeMinecraftServer(Mode.MODERN, status(120, "§a§l풀잎 §x§f§f§0§0§a§a서버", PNG));
+        small = new FakeMinecraftServer(Mode.MODERN, status(7, "<script>alert('xss')</script>", null));
+        addServer("풀잎", "127.0.0.1", big.port());
+        addServer("작은서버", "127.0.0.1", small.port());
+        bannedServer = new FakeMinecraftServer(Mode.MODERN, status(120, "밴", null));
+        addServer("밴서버", "127.0.0.1", bannedServer.port(), true);
+        jdbc.sql("INSERT INTO notices (message, active, created_at) VALUES ('점검 안내 <b>', TRUE, NOW())").update();
+
+        collector.collectOnce();                 // 이벤트로 SiteCache 가 갱신된다
+        clock.advance(Duration.ofMinutes(1));
+        collector.collectOnce();
+    }
+
+    @AfterEach
+    void tearDown() throws IOException {
+        big.close();
+        small.close();
+        bannedServer.close();
+    }
+
+    @Test
+    void homeShowsTotalsPeaksChartsAndEscapedNotice() throws Exception {
+        String html = get("/").body();
+
+        // 밴 서버는 전체 합계에서 빠진다 (120 + 7). 등록된 서버 수에도 들어가지 않는다
+        assertThat(html).contains("127명").contains("온라인 2개").doesNotContain("247명").doesNotContain("온라인 3개");
+        assertThat(html).contains("역대 최고").contains("2026-12-08 12:00:00");
+        // 주인이 쓴 버전 글자 대신 프로토콜(769) 기준 공식 버전 이름
+        assertThat(html).contains("data-chart=").contains("1.21.4").doesNotContain("Paper 1.21.4");
+        assertThat(html).contains("점검 안내 &lt;b&gt;").doesNotContain("점검 안내 <b>");
+        // 정적 파일 주소에 내용 해시가 붙는다
+        assertThat(html).containsPattern("/css/site-[0-9a-f]{32}\\.css");
+        assertThat(html).containsPattern("/vendor/chart\\.umd\\.min-[0-9a-f]{32}\\.js");
+    }
+
+    @Test
+    void serverPageRendersMotdSafely() throws Exception {
+        String html = get("/server/" + enc("풀잎")).body();
+        assertThat(html).contains("풀잎 서버 정보").contains("온라인").contains("120 / 100");
+        assertThat(html).contains("Paper 1.21.4").contains("1.21.4 (769)"); // 상세 화면엔 둘 다
+        assertThat(html).contains("<span class=\"mc-l\" style=\"color:#55ff55\">풀잎 </span>");
+        assertThat(html).contains("style=\"color:#ff00aa\">서버</span>");
+        assertThat(html).contains("/icon/");
+
+        String xss = get("/server/" + enc("작은서버")).body();
+        assertThat(xss).contains("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;").doesNotContain("<script>alert");
+    }
+
+    @Test
+    void serverPageShowsLongTermGraphAndHistory() throws Exception {
+        String html = get("/server/" + enc("풀잎")).body();
+        assertThat(html).contains("장기 기록").contains("data-chart-type=\"series\"");
+        assertThat(html).contains("버전 기록").contains("Paper 1.21.4").contains("MOTD 기록");
+        // 무료 서버는 7일까지만: 30일·1년 버튼은 잠김
+        assertThat(html).contains("30일 (유료)").contains("1년 (유료)").doesNotContain("data-range-panel=\"30d\"");
+        assertThat(html).contains("href=\"/premium\"");
+        assertThat(get("/premium").body()).contains("유료 서버 안내").contains("가격 미정").contains("결제 준비 중");
+
+        jdbc.sql("UPDATE servers SET premium_until = :t WHERE name = '풀잎'")
+                .param("t", java.time.LocalDateTime.of(2027, 1, 1, 0, 0)).update();
+        cache.refresh();
+        String premium = get("/server/" + enc("풀잎")).body();
+        assertThat(premium).doesNotContain("(유료)").contains("data-range-panel=\"1y\"").contains("(최근 365일)");
+    }
+
+    @Test
+    void serverPageShowsExtraStatsFromSeededHistory() throws Exception {
+        long id = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        // 월요일 서울 21시(UTC 12시) 한 시간 내내 300명, 응답 40ms
+        jdbc.sql("""
+                INSERT INTO hourly_stats (server_id, hour_at, checks, online_checks, players_sum, players_max, ping_sum, ping_checks)
+                VALUES (:id, '2026-12-07 12:00:00', 60, 60, 18000, 320, 2400, 60)
+                """).param("id", id).update();
+        // 12-06 09:00(서울) 한 번 놓친 핑은 장애가 아니다. 12-07 09:00~09:03(서울) 3번 연속 오프라인은 장애
+        snapshot(id, "2026-12-06 00:00:00", false);
+        snapshot(id, "2026-12-06 00:01:00", true);
+        snapshot(id, "2026-12-07 00:00:00", false);
+        snapshot(id, "2026-12-07 00:01:00", false);
+        snapshot(id, "2026-12-07 00:02:00", false);
+        snapshot(id, "2026-12-07 00:03:00", true);
+        jdbc.sql("""
+                INSERT INTO daily_stats (server_id, stat_date, peak_players, peak_at, checks, online_checks)
+                VALUES (:id, '2026-12-05', 52, '2026-12-05 12:14:00', 1440, 1440)
+                """).param("id", id).update();
+        cache.refresh();
+
+        String html = get("/server/" + enc("풀잎")).body();
+        // 요약 숫자: 평균 (2*120 + 60*300) / 62 = 294.2, 붐비는 시간 21시
+        assertThat(html).contains("평균 접속자").contains("294명").contains("최근 7일 · 온라인일 때");
+        assertThat(html).contains("21시대").contains("평균 300명");
+        // 마지막 장애가 끝난 12-07 00:03Z 부터 지금(12-08 03:01Z)까지 1일 2시간 58분
+        assertThat(html).contains("1일 2시간").contains("마지막 장애 이후");
+        assertThat(html).contains("<div class=\"tile-value\">1회</div>").contains("최근 7일 · 총 3분");
+        assertThat(html).contains("<div class=\"tile-value\">1위</div>").contains("온라인 2개 중");
+
+        // 히트맵: 칸 색은 클래스로만 (style 속성 없음)
+        assertThat(html).contains("요일·시간대별 접속자").contains("title=\"월 21시 · 평균 300명\"")
+                .contains("heat-5").contains("heat-none").contains("role=\"img\"")
+                .contains("가장 붐비는 때는 월요일 21시");
+        assertThat(html).doesNotContain("class=\"heat-cell heat-5\" style=");
+
+        // 일별 기록: 첫 기록(12-05)부터, 기록 없는 12-06 은 빈칸
+        assertThat(html).contains("일별 최고 접속자·가동률").contains("data-chart-type=\"bars\"")
+                .contains("12월 5일 가동률 100.0%").contains("12월 6일 기록 없음").contains("up-good");
+        assertThat(html.split("30일 \\(유료\\)", -1).length - 1).isEqualTo(2); // 장기 기록과 일별 기록 둘 다 잠김
+
+        // 응답 속도와 장애 기록
+        assertThat(html).contains("응답 속도").contains("data-chart-type=\"ping\"");
+        assertThat(html).contains("장애 기록").contains("12월 7일 09:00 ~ 12월 7일 09:03").contains("<span>3분</span>")
+                .doesNotContain("12월 6일 09:00 ~");
+    }
+
+    @Test
+    void serverPageShowsOngoingOutageForOfflineServer() throws Exception {
+        small.close();
+        clock.advance(Duration.ofMinutes(1));
+        collector.collectOnce();
+        clock.advance(Duration.ofMinutes(1));
+        collector.collectOnce();
+
+        String html = get("/server/" + enc("작은서버")).body();
+        assertThat(html).contains("오프라인").contains("2분째");
+        assertThat(html).contains("진행 중").contains("온라인일 때만 순위에 듭니다");
+        // "진행 중" 은 칩 한 번만, 시각 줄은 시작만
+        assertThat(html).contains("12월 8일 12:02 ~</div>").doesNotContain("~ 진행 중");
+    }
+
+    @Test
+    void outageQueryFindsRunsOfTwoOrMoreOfflineChecks() {
+        long leaf = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        // 딱 2번 연속 오프라인 → 장애 1개, 끝은 다시 온라인이 된 확인
+        snapshot(leaf, "2026-12-01 00:00:00", false);
+        snapshot(leaf, "2026-12-01 00:01:00", false);
+        snapshot(leaf, "2026-12-01 00:02:00", true);
+        // 온라인 한 번으로 나뉜 두 장애는 합치지 않는다
+        snapshot(leaf, "2026-12-02 00:00:00", false);
+        snapshot(leaf, "2026-12-02 00:01:00", false);
+        snapshot(leaf, "2026-12-02 00:02:00", true);
+        snapshot(leaf, "2026-12-02 00:03:00", false);
+        snapshot(leaf, "2026-12-02 00:04:00", false);
+        snapshot(leaf, "2026-12-02 00:05:00", true);
+        // 한 번 놓친 핑은 장애가 아니다
+        snapshot(leaf, "2026-12-03 00:00:00", false);
+        snapshot(leaf, "2026-12-03 00:01:00", true);
+
+        var outages = queries.outagesSince(leaf, NOW_KST_MINUS_30D);
+        assertThat(outages).containsExactly(
+                new SiteQueries.Outage(utc("2026-12-02T00:03:00Z"), utc("2026-12-02T00:05:00Z")),
+                new SiteQueries.Outage(utc("2026-12-02T00:00:00Z"), utc("2026-12-02T00:02:00Z")),
+                new SiteQueries.Outage(utc("2026-12-01T00:00:00Z"), utc("2026-12-01T00:02:00Z")));
+
+        // 끝에 이어지는 오프라인은 진행 중 (end == null)
+        long small = jdbc.sql("SELECT id FROM servers WHERE name = '작은서버'").query(Long.class).single();
+        snapshot(small, "2026-12-08 03:02:00", false);
+        snapshot(small, "2026-12-08 03:03:00", false);
+        assertThat(queries.outagesSince(small, NOW_KST_MINUS_30D))
+                .containsExactly(new SiteQueries.Outage(utc("2026-12-08T03:02:00Z"), null));
+        // 찾는 구간 첫 확인부터 오프라인이면 그 전부터 이어진 장애 (시작을 모름)
+        assertThat(queries.outagesSince(small, utc("2026-12-08T03:02:00Z")))
+                .containsExactly(new SiteQueries.Outage(utc("2026-12-08T03:02:00Z"), null, true));
+    }
+
+    @Test
+    void outageCacheFindsNewOutagesAfterCachedScan() throws Exception {
+        long leaf = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        snapshot(leaf, "2026-12-07 00:00:00", false);
+        snapshot(leaf, "2026-12-07 00:01:00", false);
+        snapshot(leaf, "2026-12-07 00:02:00", true);
+        assertThat(get("/server/" + enc("풀잎")).body()).contains("12월 7일 09:00 ~ 12월 7일 09:02")
+                .doesNotContain("12월 8일 12:02");
+
+        // 다음 회차들: 끝난 장애는 그대로 두고, 마지막 온라인 확인 이후만 다시 찾는다
+        snapshot(leaf, "2026-12-08 03:02:00", false);
+        snapshot(leaf, "2026-12-08 03:03:00", false);
+        snapshot(leaf, "2026-12-08 03:04:00", true);
+        clock.set(Instant.parse("2026-12-08T03:05:00Z"));
+        cache.refresh();
+        assertThat(get("/server/" + enc("풀잎")).body())
+                .contains("12월 8일 12:02 ~ 12월 8일 12:04").contains("12월 7일 09:00 ~ 12월 7일 09:02")
+                .contains("<div class=\"tile-value\">2회</div>");
+    }
+
+    @Test
+    void statsFromAnOlderRoundDoNotFillTheNewRound() throws Exception {
+        SiteCache.Snapshot before = cache.get();
+        ServerView smallBefore = before.find("작은서버");
+        assertThat(smallBefore.online()).isTrue();
+
+        small.close();
+        clock.advance(Duration.ofMinutes(1));
+        collector.collectOnce(); // 새 회차: 작은서버 오프라인
+        SiteCache.Snapshot after = cache.get();
+
+        // 옛 회차를 읽은 요청이 늦게 계산해도, 그 값은 그 요청에만 쓰인다
+        assertThat(cache.serverStats(before, smallBefore).rank().rank()).isEqualTo(2);
+        var fresh = cache.serverStats(after, after.find("작은서버"));
+        assertThat(fresh.rank().rank()).isNull();
+        assertThat(fresh.rank().note()).isEqualTo("온라인일 때만 순위에 듭니다");
+        assertThat(fresh.streak().kind()).isEqualTo(ServerStats.StreakKind.DOWN);
+    }
+
+    @Test
+    void serverPageStatsHandleNewAndBannedServers() throws Exception {
+        addServer("새서버", "127.0.0.1", 1, false);
+        cache.refresh();
+        var res = get("/server/" + enc("새서버"));
+        assertThat(res.statusCode()).isEqualTo(200);
+        assertThat(res.body()).contains("요일·시간대별 접속자").contains("일별 최고 접속자·가동률").contains("장애 기록")
+                .contains("아직 기록이 없습니다.").contains("확인 전").doesNotContain("data-chart-type=\"bars\"")
+                .doesNotContain("data-chart-type=\"ping\"");
+
+        assertThat(get("/server/" + enc("밴서버")).body()).contains("순위 제외 서버");
+    }
+
+    @Test
+    void premiumServerUnlocksLongerStats() throws Exception {
+        jdbc.sql("UPDATE servers SET premium_until = :t WHERE name = '풀잎'")
+                .param("t", java.time.LocalDateTime.of(2027, 1, 1, 0, 0)).update();
+        cache.refresh();
+        String html = get("/server/" + enc("풀잎")).body();
+        assertThat(html).contains("최근 4주").contains("(최근 30일)").doesNotContain("(유료)");
+        // 장기 기록과 일별 기록 모두 1년 기간이 열린다
+        assertThat(html.split("data-range-panel=\"1y\"", -1).length - 1).isEqualTo(2);
+        assertThat(html).contains("최근 30일 동안 장애가 없었습니다.");
+    }
+
+    @Test
+    void premiumServerSeesOlderHeatmapAndOutagesButFreeDoesNot() throws Exception {
+        long id = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        seedOlderThanAWeek(id);
+        cache.refresh();
+        String free = get("/server/" + enc("풀잎")).body();
+        assertThat(free).doesNotContain("수 21시 · 평균 250명").doesNotContain("11월 23일");
+
+        jdbc.sql("UPDATE servers SET premium_until = :t WHERE name = '풀잎'")
+                .param("t", java.time.LocalDateTime.of(2027, 1, 1, 0, 0)).update();
+        cache.refresh();
+        String premium = get("/server/" + enc("풀잎")).body();
+        // 20일 전(수요일 서울 21시) 히트맵 칸, 15일 전 장애가 4주·30일 기간 안에 보인다
+        assertThat(premium).contains("title=\"수 21시 · 평균 250명\"")
+                .contains("11월 23일 09:00 ~ 11월 23일 09:02");
+    }
+
+    /** 2026-11-18 12:00Z(수 서울 21시) 한 시간 평균 250명, 2026-11-23 00:00Z 부터 2분 장애 */
+    private void seedOlderThanAWeek(long id) {
+        jdbc.sql("""
+                INSERT INTO hourly_stats (server_id, hour_at, checks, online_checks, players_sum, players_max, ping_sum, ping_checks)
+                VALUES (:id, '2026-11-18 12:00:00', 60, 60, 15000, 260, 2400, 60)
+                """).param("id", id).update();
+        snapshot(id, "2026-11-23 00:00:00", false);
+        snapshot(id, "2026-11-23 00:01:00", false);
+        snapshot(id, "2026-11-23 00:02:00", true);
+    }
+
+    @Test
+    void serverNameLookupIgnoresCaseAndUnknownIs404() throws Exception {
+        jdbc.sql("UPDATE servers SET name = 'LeafServer' WHERE name = '풀잎'").update();
+        cache.refresh();
+        assertThat(get("/server/leafserver").statusCode()).isEqualTo(200);
+        assertThat(get("/server/" + enc("없는서버")).statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void decomposedHangulNamesMatchTypedNames() throws Exception {
+        // 옛 데이터는 macOS 파일 이름에서 와서 자모 분리형(NFD)으로 저장돼 있다
+        String nfd = java.text.Normalizer.normalize("블러디", java.text.Normalizer.Form.NFD);
+        jdbc.sql("UPDATE servers SET name = :n WHERE name = '작은서버'").param("n", nfd).update();
+        cache.refresh();
+        assertThat(get("/server/" + enc("블러디")).statusCode()).isEqualTo(200);
+        String search = get("/search?q=" + enc("블러")).body();
+        assertThat(search).contains("127.0.0.1:" + small.port());
+        // 화면의 링크는 조합형(NFC) 주소
+        assertThat(search).contains("/server/" + enc("블러디")).doesNotContain(enc(nfd));
+        // 분리형으로 검색해도 찾는다
+        assertThat(get("/search?q=" + enc(java.text.Normalizer.normalize("블러", java.text.Normalizer.Form.NFD))).body())
+                .contains("127.0.0.1:" + small.port());
+        // 분리형 옛 링크는 조합형 주소로 영구 이동
+        assertRedirect("/server/" + enc(nfd), "/server/" + enc("블러디"));
+    }
+
+    @Test
+    void serverPageHasCanonicalUrl() throws Exception {
+        assertThat(get("/server/" + enc("풀잎")).body()).contains("https://mc-server.info/server/" + enc("풀잎"));
+        jdbc.sql("UPDATE servers SET name = 'LeafServer' WHERE name = '풀잎'").update();
+        cache.refresh();
+        // 대소문자를 다르게 들어와도 대표 주소는 등록된 이름
+        assertThat(get("/server/leafserver").body()).contains("https://mc-server.info/server/LeafServer\"");
+    }
+
+    @Test
+    void trailingSlashRedirectsToPathWithoutIt() throws Exception {
+        assertRedirect("/rank/", "/rank");
+        assertRedirect("/rank/players/?page=2", "/rank/players?page=2");
+        assertRedirect("/server/" + enc("풀잎") + "/", "/server/" + enc("풀잎"));
+        assertThat(get("/").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void errorPageKeepsLoginButtonAndCollectorStatus() throws Exception {
+        var res = get("/server/" + enc("없는서버"));
+        assertThat(res.statusCode()).isEqualTo(404);
+        assertThat(res.body()).contains("href=\"/login\"").contains("수집 중");
+    }
+
+    @Test
+    void rankingsExcludeBannedServers() throws Exception {
+        String html = get("/rank/players").body();
+        // 이름이 "서버"로 끝나면 " 서버"를 또 붙이지 않는다
+        assertThat(html).contains("풀잎 서버").contains("작은서버").doesNotContain("작은서버 서버").doesNotContain("밴서버");
+        assertThat(html.indexOf("풀잎 서버")).isLessThan(html.indexOf("작은서버"));
+
+        String peak = get("/rank/peak/today").body();
+        assertThat(peak).contains("120명").contains("7명");
+        assertThat(get("/rank/peak/all").statusCode()).isEqualTo(200);
+        assertThat(get("/rank/peak/yesterday").body()).contains("해당 페이지에 대한 데이터가 없습니다!");
+        assertThat(get("/rank/peak/nope").statusCode()).isEqualTo(404);
+        assertThat(get("/rank/players?page=abc").statusCode()).isEqualTo(400);
+    }
+
+    @Test
+    void searchByNameOrAddress() throws Exception {
+        assertThat(get("/search?q=" + enc("풀")).body()).contains("풀잎 서버 - 127.0.0.1:");
+        assertThat(get("/search?q=127.0.0").body()).contains("풀잎 서버").contains("작은서버 - 127.0.0.1:");
+        assertThat(get("/search?q=zzz").body()).contains("검색한 내용에 대한 결과가 없습니다!");
+        assertThat(get("/search").body()).contains("검색한 값이 없습니다!");
+    }
+
+    @Test
+    void iconIsServedAsPng() throws Exception {
+        long id = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        var res = http.send(request("/icon/" + id + ".png"), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(res.statusCode()).isEqualTo(200);
+        assertThat(res.headers().firstValue("Content-Type")).hasValue("image/png");
+        assertThat(res.body()).startsWith(0x89, 'P', 'N', 'G');
+
+        long noIcon = jdbc.sql("SELECT id FROM servers WHERE name = '작은서버'").query(Long.class).single();
+        assertThat(get("/icon/" + noIcon + ".png").statusCode()).isEqualTo(404);
+
+        // 삭제한 서버의 아이콘은 더 이상 공개하지 않는다
+        jdbc.sql("UPDATE servers SET deleted_at = NOW() WHERE id = :id").param("id", id).update();
+        assertThat(get("/icon/" + id + ".png").statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void legacyUrlsRedirect() throws Exception {
+        assertRedirect("/Server/?name=" + enc("풀잎"), "/server/" + enc("풀잎").replace("+", "%20"));
+        assertRedirect("/Server/Top/Players/", "/rank/players");
+        assertRedirect("/Server/Top/Peak/AllDay/", "/rank/peak/all");
+        assertRedirect("/Server/Top/Peak/Today/", "/rank/peak/today");
+        assertRedirect("/Server/Top/Peak/YesterDay/", "/rank/peak/yesterday");
+        assertRedirect("/Search/?search=abc", "/search?q=abc");
+    }
+
+    @Test
+    void visitorsAreCountedOncePerIpPerDayWithoutStoringIps() throws Exception {
+        long before = visitors.today();
+        String ip1 = "203.0.113." + (int) (Math.random() * 200);
+        String ip2 = "198.51.100." + (int) (Math.random() * 200);
+        String ip3 = "2001:db8:" + Integer.toHexString(1000 + (int) (Math.random() * 60000)) + ":1::1";
+
+        visit("/", ip1, "Mozilla/5.0");
+        visit("/rank/players", ip1, "Mozilla/5.0");      // 같은 IP 다시
+        visit("/", ip2, "Mozilla/5.0");
+        visit("/premium", ip3, "Mozilla/5.0");             // 유료 안내 화면도 센다
+        visit("/", ip3.replace(":1::1", ":1::abcd"), "Mozilla/5.0"); // 같은 IPv6 /64 는 한 명
+        visit("/", "192.0.2.1", "Googlebot/2.1");        // 봇은 제외
+        http.send(request("/icon/1.png"), HttpResponse.BodyHandlers.discarding()); // 화면이 아님
+
+        assertThat(visitors.today()).isEqualTo(before + 3);
+        // 방문자 수는 공개 화면에 없고(관리자 화면에서만), 그 자리에 로그인 버튼
+        assertThat(get("/").body()).doesNotContain("Today - ").doesNotContain("Total - ")
+                .contains("href=\"/login\"");
+        assertThat(get("/login").body()).contains("로그인 준비 중입니다."); // 키가 없을 때
+
+        visitors.flush();
+        long stored = jdbc.sql("SELECT visitors FROM visitor_daily WHERE visit_date = '2026-12-08'")
+                .query(Long.class).single();
+        assertThat(stored).isEqualTo(visitors.today());
+        // DB 어디에도 IP 가 남지 않는다
+        String dump = jdbc.sql("SELECT CONCAT_WS(',', visit_date, visitors) FROM visitor_daily")
+                .query(String.class).list().toString();
+        assertThat(dump).doesNotContain(ip1).doesNotContain(ip2);
+    }
+
+    @Test
+    void visitorDayRolloverSavesYesterdayAndStartsNewDay() {
+        String a = "2001:db8:76:1::1";
+        String b = "2001:db8:76:2::1";
+        visitors.record(a, "Mozilla/5.0");
+        visitors.record(b, "Mozilla/5.0");
+        visitors.flush();
+        assertThat(visitorsOn("2026-12-08")).isGreaterThanOrEqualTo(2);
+        long newDayBefore = visitorsOn("2026-12-09");
+
+        clock.set(NOON_KST.plus(Duration.ofHours(13)));  // 서울 12-09 01:00
+        visitors.record(a, "Mozilla/5.0");                 // 날이 바뀌면 같은 IP 도 다시 센다
+        visitors.flush();
+
+        assertThat(visitorsOn("2026-12-08")).isGreaterThanOrEqualTo(2); // 어제 최종 숫자가 남아 있다
+        assertThat(visitorsOn("2026-12-09")).isEqualTo(newDayBefore + 1);
+        assertThat(visitors.today()).isEqualTo(newDayBefore + 1);
+        long sum = jdbc.sql("SELECT COALESCE(SUM(visitors), 0) FROM visitor_daily WHERE visit_date <= '2026-12-09'")
+                .query(Long.class).single();
+        long legacy = props.visitors() == null ? 0 : props.visitors().legacyTotal();
+        assertThat(visitors.total()).isEqualTo(legacy + sum);
+        // 시계는 다음 테스트의 setUp 에서 NOON_KST 로 돌아간다
+    }
+
+    private long visitorsOn(String date) {
+        return jdbc.sql("SELECT visitors FROM visitor_daily WHERE visit_date = :d").param("d", date)
+                .query(Long.class).optional().orElse(0L);
+    }
+
+    @Test
+    void termsAndPrivacyPages() throws Exception {
+        assertThat(get("/terms").body()).contains("MCSI 이용 약관").contains("제 8조");
+        assertThat(get("/privacy").body()).contains("IP 주소를 저장하지 않습니다")
+                .contains("github.com/minseonjae/mcsi-2026/issues").contains("2026년 12월 11일")
+                .contains("Google 회원").doesNotContain("네이버");
+        assertRedirect("/TermsAndConditions/", "/terms");
+        assertRedirect("/PrivacyAgreement/", "/privacy");
+    }
+
+    @Test
+    void loginPageSaysNotReadyWithoutKeysAndIsNoindex() throws Exception {
+        assertThat(get("/login").body()).contains("준비 중").contains("noindex").doesNotContain("네이버");
+    }
+
+    @Test
+    void layoutMarksCurrentPageAndHasOpenGraph() throws Exception {
+        String home = get("/").body();
+        assertThat(home).contains("<meta property=\"og:image\" content=\"https://mc-server.info/icon.png\"")
+                .contains("aria-current=\"page\"");
+        assertThat(get("/rank/players").body()).contains("aria-current=\"page\"");
+    }
+
+    @Test
+    void newServerShowsNotCheckedYetInSearch() throws Exception {
+        addServer("새서버", "127.0.0.1", 1, false);
+        cache.refresh();
+        String html = get("/search?q=" + enc("새서버")).body();
+        assertThat(html).contains("확인 전").doesNotContain("오프라인");
+    }
+
+    @Test
+    void robotsAndSitemapListPublicPagesOnly() throws Exception {
+        var robots = get("/robots.txt");
+        assertThat(robots.statusCode()).isEqualTo(200);
+        assertThat(robots.body()).contains("Disallow: /admin").contains("Sitemap: https://mc-server.info/sitemap.xml");
+
+        jdbc.sql("UPDATE servers SET deleted_at = NOW() WHERE name = '작은서버'").update();
+        cache.refresh();
+        var sitemap = get("/sitemap.xml");
+        assertThat(sitemap.statusCode()).isEqualTo(200);
+        assertThat(sitemap.headers().firstValue("Content-Type")).hasValueSatisfying(t -> assertThat(t).contains("xml"));
+        assertThat(sitemap.body()).contains("<loc>https://mc-server.info/</loc>")
+                .contains("<loc>https://mc-server.info/rank/peak/today</loc>")
+                .contains("<loc>https://mc-server.info/server/" + enc("풀잎") + "</loc>")
+                .doesNotContain(enc("작은서버"));
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private void visit(String path, String ip, String userAgent) throws Exception {
+        var req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("CF-Connecting-IP", ip).header("User-Agent", userAgent).build();
+        assertThat(http.send(req, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+    }
+
+    private void assertRedirect(String from, String to) throws Exception {
+        var res = get(from);
+        assertThat(res.statusCode()).as(from).isEqualTo(301);
+        assertThat(res.headers().firstValue("Location")).as(from).hasValueSatisfying(l -> assertThat(l).endsWith(to));
+    }
+
+    private HttpResponse<String> get(String path) throws Exception {
+        return http.send(request(path), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    private HttpRequest request(String path) {
+        // 브라우저처럼 HTML 을 원한다고 알린다 (없으면 오류 응답이 JSON 으로 온다)
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Accept", "text/html,*/*;q=0.8").build();
+    }
+
+    private static String enc(String s) {
+        return URLEncoder.encode(s, StandardCharsets.UTF_8);
+    }
+
+    private static String status(int players, String motd, String favicon) {
+        String fav = favicon == null ? "" : ", \"favicon\": \"" + favicon + "\"";
+        return """
+                {"version": {"name": "Paper 1.21.4", "protocol": 769},
+                 "players": {"max": 100, "online": %d},
+                 "description": %s%s}
+                """.formatted(players, jsonString(motd), fav);
+    }
+
+    private static String jsonString(String s) {
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    /** setUp 뒤 시각(12-08 03:01Z)에서 30일 전 */
+    static final Instant NOW_KST_MINUS_30D = Instant.parse("2026-11-08T03:01:00Z");
+
+    private static Instant utc(String iso) {
+        return Instant.parse(iso);
+    }
+
+    private void snapshot(long serverId, String utc, boolean online) {
+        jdbc.sql("""
+                INSERT INTO snapshots (server_id, checked_at, online, players, max_players, ping_ms)
+                VALUES (:id, :at, :online, :players, :max, :ping)
+                """)
+                .param("id", serverId).param("at", utc).param("online", online)
+                .param("players", online ? 100 : null).param("max", online ? 100 : null).param("ping", online ? 30 : null)
+                .update();
+    }
+
+    private void addServer(String name, String host, int port) {
+        addServer(name, host, port, false);
+    }
+
+    private void addServer(String name, String host, int port, boolean banned) {
+        jdbc.sql("""
+                INSERT INTO servers (name, host, port, banned, created_at) VALUES (:name, :host, :port, :banned, NOW())
+                """)
+                .param("name", name).param("host", host).param("port", port).param("banned", banned)
+                .update();
+    }
+}

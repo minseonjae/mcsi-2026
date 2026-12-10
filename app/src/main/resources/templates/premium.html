@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page(title='유료 서버 안내 - Minecraft Server Info',
+          description='유료 서버는 장기 접속자 그래프와 가동률, 버전·MOTD 기록을 더 길게 보여 줍니다.', content=~{::main}, charts=false)}">
+<head><title>유료 서버 안내 - Minecraft Server Info</title></head>
+<body>
+<main class="narrow-page">
+    <div class="page-head">
+        <div>
+            <h1 class="page-title">유료 서버 안내</h1>
+            <p class="page-sub">서버 기록은 모든 서버에 대해 똑같이 1년 넘게 모읍니다. 유료 서버는 그 기록을 더 길게 보여줍니다.</p>
+        </div>
+    </div>
+
+    <section class="panel mb-section">
+        <div class="panel-head"><h2>무료와 유료</h2></div>
+        <table class="table data-table mb-0 plan-table">
+            <thead>
+            <tr><th><span class="visually-hidden">항목</span></th><th>무료</th><th>유료</th></tr>
+            </thead>
+            <tbody>
+            <tr><td>현재 상태, 24시간 그래프, 순위</td><td>제공</td><td>제공</td></tr>
+            <tr><td>장기 그래프 (최고·평균 접속자)</td>
+                <td th:text="|최근 ${freeDays}일|">최근 7일</td><td>30일, 1년</td></tr>
+            <tr><td>가동률</td><td th:text="|최근 ${freeDays}일|">최근 7일</td><td>30일, 1년</td></tr>
+            <tr><td>버전·MOTD 기록</td>
+                <td th:text="|최근 ${freeDays}일 (종류별 최근 ${historyKeep}개까지)|">최근 7일</td>
+                <td th:text="|최근 ${premiumDays}일 (종류별 최근 ${historyKeep}개까지)|">최근 365일</td></tr>
+            <tr><td>가격</td><td>무료</td><td th:text="${price ?: '가격 미정'}">가격 미정</td></tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section class="panel mb-section">
+        <div class="panel-head"><h2>신청 방법 (준비 중)</h2></div>
+        <p>아직 직접 신청할 수 없습니다. 서버 주인 인증과 결제 기능이 열리면 아래 순서로 신청합니다.</p>
+        <ol>
+            <li>로그인합니다.</li>
+            <li>내 서버의 MOTD에 인증 코드를 잠시 넣어 서버 주인임을 확인합니다.</li>
+            <li>서버 설정 화면에서 유료로 바꾸고 결제합니다.</li>
+        </ol>
+        <button type="button" class="btn btn-secondary" disabled>결제 준비 중</button>
+        <p class="form-notes mt-2 mb-0">유료는 서버 하나 단위입니다. 결제 기능은 준비 중입니다.</p>
+    </section>
+</main>
+</body>
+</html>

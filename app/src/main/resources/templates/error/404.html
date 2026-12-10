@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page(title='찾을 수 없음 - Minecraft Server Info', noindex=true, content=~{::main}, charts=false)}">
+<head><title>찾을 수 없음 - Minecraft Server Info</title></head>
+<body>
+<main class="narrow-page">
+    <div class="page-head">
+        <div><h1 class="page-title">찾을 수 없음</h1></div>
+    </div>
+    <section class="panel">
+        <p>해당 페이지(또는 서버)의 데이터가 존재하지 않습니다!</p>
+        <p class="mb-0"><a th:href="@{/}">처음으로</a> · <a th:href="@{/search}">서버 검색</a></p>
+    </section>
+</main>
+</body>
+</html>

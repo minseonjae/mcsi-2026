@@ -1,0 +1,10 @@
+# 로그인·관리·등록 화면은 검색에 넣지 않는다
+User-agent: *
+Disallow: /add
+Disallow: /admin
+Disallow: /login
+Disallow: /me
+Disallow: /logout
+Disallow: /oauth2/
+
+Sitemap: https://mc-server.info/sitemap.xml

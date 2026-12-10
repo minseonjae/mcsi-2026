@@ -1,0 +1,42 @@
+# push·PR 마다 테스트를 돌린다. 통합 테스트는 Testcontainers 로 MariaDB 를 띄운다 (ubuntu 러너에 Docker 가 있음)
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      # Gradle 의존성·빌드 캐시
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: 테스트
+        run: ./gradlew test --no-daemon
+
+      - name: 테스트 결과 올리기
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: app/build/reports/tests/test
+          retention-days: 7

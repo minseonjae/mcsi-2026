@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page(title='오류 - Minecraft Server Info', noindex=true, content=~{::main}, charts=false)}">
+<head><title>오류 - Minecraft Server Info</title></head>
+<body>
+<main class="narrow-page">
+    <div class="page-head">
+        <div><h1 class="page-title">오류가 발생했습니다!</h1></div>
+    </div>
+    <section class="panel">
+        <p class="mb-0">잠시 후 다시 시도해 주세요. <a th:href="@{/}">처음으로</a></p>
+    </section>
+</main>
+</body>
+</html>

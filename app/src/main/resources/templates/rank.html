@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page(title=${type.title} + ' - Minecraft Server Info',
+          description='국내 마인크래프트 서버 ' + ${type.title} + '. 1분마다 모은 접속자 기록으로 매깁니다.',
+          content=~{::main}, charts=false)}">
+<head><title th:text="|${type.title} - Minecraft Server Info|">순위</title></head>
+<body>
+<main>
+    <div class="page-head">
+        <div>
+            <h1 class="page-title" th:text="${type.title}">순위</h1>
+            <p class="page-sub">밴 처리된 서버는 순위에서 빠집니다.</p>
+        </div>
+    </div>
+    <nav class="tabs" aria-label="순위 종류">
+        <a th:each="t : ${types}" th:classappend="${t == type} ? 'active'" th:attr="aria-current=${t == type} ? 'page'"
+           th:href="@{|/rank/${t.path}|}"
+           th:text="${t.shortTitle}">순위</a>
+    </nav>
+
+    <section class="panel">
+        <table class="table data-table mb-0" th:if="${!entries.isEmpty()}">
+            <thead>
+            <tr>
+                <th class="col-rank">#</th>
+                <th>서버</th>
+                <th class="text-end" th:text="${type.name() == 'PLAYERS' ? '접속자' : '최고 접속자'}">접속자</th>
+                <th class="text-end d-none d-md-table-cell" title="최근 30일">가동률</th>
+                <th class="text-end d-none d-lg-table-cell" title="오늘 최고 / 어제 최고">최고 변화</th>
+                <th class="d-none d-md-table-cell">버전</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="e : ${entries}" th:with="s=${e.server}" th:attr="data-href=@{/server/{name}(name=${s.name})}">
+                <td class="col-rank" th:text="${e.rank}">1</td>
+                <td>
+                    <a class="server-link" th:href="@{/server/{name}(name=${s.name})}">
+                        <img th:if="${s.hasFavicon}" th:src="@{/icon/{id}.png(id=${s.id})}" width="24" height="24" alt="" loading="lazy">
+                        <span th:text="${s.displayName}">서버</span></a>
+                    <span class="chip chip-bad ms-1" th:if="${s.checked and !s.online}">오프라인</span>
+                    <span class="chip ms-1" th:if="${!s.checked}">확인 전</span>
+                    <div class="rank-address" th:text="${s.address}">address</div>
+                </td>
+                <td class="text-end num" th:if="${type.name() == 'PLAYERS'}"
+                    th:text="|${@fmt.num(s.players)} / ${@fmt.num(s.maxPlayers)}|">0 / 0</td>
+                <td class="text-end num" th:unless="${type.name() == 'PLAYERS'}"
+                    th:title="${@fmt.time(e.at)}" th:text="|${@fmt.num(e.value)}명|">0명</td>
+                <td class="text-end num d-none d-md-table-cell" th:text="${@fmt.pct(s.uptime)}">0%</td>
+                <td class="text-end num d-none d-lg-table-cell" th:text="${@fmt.change(s.peakChange)}">0%</td>
+                <td class="d-none d-md-table-cell"><span class="chip" th:text="${s.proxy ? '프록시' : s.versionName}">-</span></td>
+            </tr>
+            </tbody>
+        </table>
+        <p class="empty" th:if="${entries.isEmpty()}">해당 페이지에 대한 데이터가 없습니다!</p>
+
+        <nav class="pager" th:if="${paging.lastPage > 1}" aria-label="페이지">
+            <a th:href="@{|/rank/${type.path}|(page=1)}" aria-label="첫 페이지">처음</a>
+            <a th:if="${paging.page > 1}" th:href="@{|/rank/${type.path}|(page=${paging.page - 1})}" aria-label="이전 페이지">&lt;</a>
+            <a th:each="n : ${paging.numbers}" th:classappend="${n == paging.page} ? 'active'" th:attr="aria-current=${n == paging.page} ? 'page'"
+               th:href="@{|/rank/${type.path}|(page=${n})}" th:text="${n}">1</a>
+            <a th:if="${paging.page < paging.lastPage}" th:href="@{|/rank/${type.path}|(page=${paging.page + 1})}" aria-label="다음 페이지">&gt;</a>
+            <a th:href="@{|/rank/${type.path}|(page=${paging.lastPage})}" aria-label="마지막 페이지">끝</a>
+        </nav>
+    </section>
+</main>
+</body>
+</html>

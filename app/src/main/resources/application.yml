@@ -1,0 +1,93 @@
+spring:
+  application:
+    name: mcsi
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:mariadb://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:mcsi}
+    username: ${DB_USER:mcsi}
+    password: ${DB_PASSWORD:}
+    hikari:
+      connection-timeout: 5000 # 밀리초. DB 장애 때 화면이 30초씩 멈추지 않고 빨리 실패하게
+  flyway:
+    enabled: true
+  jackson:
+    time-zone: Asia/Seoul
+  lifecycle:
+    timeout-per-shutdown-phase: 8s # docker stop 은 10초 뒤 강제 종료하므로 그 안에 끝낸다
+  web:
+    # 한국어 사이트. 방문자 브라우저 언어와 상관없이 Content-Language: ko-KR
+    locale: ko_KR
+    locale-resolver: fixed
+    resources:
+      # css/js 주소에 내용 해시를 붙여(/css/site-<hash>.css) 1년 캐시. 파일이 바뀌면 주소도 바뀐다
+      chain:
+        strategy:
+          content:
+            enabled: true
+            paths: /**
+      cache:
+        cachecontrol:
+          max-age: 365d
+          cache-public: true
+
+server:
+  port: 8080
+  shutdown: graceful # 종료할 때 처리 중인 요청은 끝내고 내린다
+  # Cloudflare -> NPM -> 앱 순서로 들어오므로 프록시 헤더(X-Forwarded-*)를 신뢰
+  forward-headers-strategy: native
+  compression:
+    enabled: true
+  servlet:
+    session:
+      # 로그인 안 한 세션(폼의 CSRF 토큰 등)과 관리자 세션은 30분 동안 아무것도 안 하면 끝난다.
+      # 회원 로그인 세션만 SecurityConfig 에서 7일로 늘린다. 세션은 메모리에만 있어서
+      # 앱을 다시 시작하면 모두 로그아웃되고, 쿠키에 만료일이 없어서 브라우저를 닫아도 끝난다
+      timeout: 30m
+      cookie:
+        same-site: lax
+        http-only: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+mcsi:
+  zone: Asia/Seoul # 날짜(오늘/어제) 계산 기준. DB 시각 컬럼은 모두 UTC
+  collector:
+    enabled: true         # false 면 주기 수집을 끔 (테스트용)
+    interval: PT1M        # 수집 주기
+    timeout: PT3S         # 서버 1곳 접속/응답 제한 시간
+    concurrency: 64       # 동시에 확인할 서버 수
+    snapshot-retention: P30D # snapshots 보관 기간 (daily_stats 는 영구)
+    history-retention: P400D # 시간별 요약·버전/MOTD 기록 보관 기간 (유료 1년 + 여유)
+  visitors:
+    # 옛 사이트 누적 방문자 (옛 total/ 폴더의 날짜별 IP 수 합 + 옛 보정값 19556).
+    # 2026-12-08 스냅샷 기준. 5단계 전환 때 최신 값으로 다시 맞춘다
+    legacy-total: 67664
+  security:
+    allow-loopback: false # true 는 테스트·로컬 개발 전용
+  add:
+    require-korean-visitor: true
+    turnstile-site-key: ${TURNSTILE_SITE_KEY:}
+    turnstile-secret-key: ${TURNSTILE_SECRET_KEY:}
+    kisa-api-key: ${KISA_API_KEY:}
+    attempts-per-ip: 5
+    attempt-window: PT10M
+  login:
+    # 구글: console.cloud.google.com > API 및 서비스 > 사용자 인증 정보 > OAuth 클라이언트 ID (웹)
+    # openid 범위만 쓴다 (계정 고유번호만 받음). 키가 없으면 회원 로그인은 "준비 중"
+    google-client-id: ${GOOGLE_CLIENT_ID:}
+    google-client-secret: ${GOOGLE_CLIENT_SECRET:}
+  premium:
+    price: ${PREMIUM_PRICE:} # 유료 안내 화면의 가격 문구. 비어 있으면 "가격 미정"
+  admin:
+    username: ${ADMIN_USERNAME:admin}
+    password: ${ADMIN_PASSWORD:}

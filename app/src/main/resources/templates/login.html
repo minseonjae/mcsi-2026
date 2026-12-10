@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page(title='로그인 - Minecraft Server Info',
+          description='Minecraft Server Info 회원 로그인', noindex=true, content=~{::main}, charts=false)}">
+<head><title>로그인 - Minecraft Server Info</title></head>
+<body>
+<main class="narrow-page login-page">
+    <div class="page-head">
+        <div>
+            <h1 class="page-title">로그인</h1>
+            <p class="page-sub">로그인하지 않아도 사이트의 모든 정보를 볼 수 있습니다.</p>
+        </div>
+    </div>
+
+    <section class="panel">
+        <div class="alert alert-danger" th:if="${error}">로그인하지 못했습니다. 다시 시도해 주세요.</div>
+        <p>로그인하면 회원으로 등록됩니다. 서버 주인 인증과 서버 정보 관리 기능은 준비 중입니다.</p>
+        <div class="login-buttons" th:if="${!providers.isEmpty()}">
+            <a th:each="p : ${providers}" th:href="@{/oauth2/authorization/{id}(id=${p})}"
+               th:class="|btn btn-lg login-${p}|"
+               th:text="${p == 'google' ? 'Google 계정으로 로그인' : p + ' 로그인'}">Google 계정으로 로그인</a>
+        </div>
+        <p th:if="${providers.isEmpty()}" class="empty">로그인 준비 중입니다.</p>
+        <p class="form-notes mb-0">
+            처음 로그인하면 회원으로 가입됩니다. 이름·이메일은 받지 않고, Google 계정 고유번호만 저장합니다.
+            별명은 모두 "Google 회원"으로 표시됩니다.
+            자세한 내용은 <a th:href="@{/privacy}">개인정보처리방침</a>과 <a th:href="@{/terms}">이용 약관</a>을 확인하세요.</p>
+    </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page(title='서버 추가 - Minecraft Server Info',
+          description='국내 마인크래프트 서버를 등록하고 접속자 통계를 받아 보세요.', noindex=true, content=~{::main}, charts=false)}">
+<head><title>서버 추가 - Minecraft Server Info</title></head>
+<body>
+<main class="narrow-page">
+    <div class="page-head">
+        <div>
+            <h1 class="page-title">서버 추가</h1>
+            <p class="page-sub">국내 마인크래프트 서버를 등록하면 1분마다 접속자를 모읍니다.</p>
+        </div>
+    </div>
+
+    <section class="panel">
+        <div class="alert alert-secondary" th:unless="${enabled}">서버 추가 기능이 아직 준비되지 않았습니다.</div>
+        <div class="alert alert-danger" th:if="${error}" th:text="${error}">오류</div>
+
+        <form th:if="${enabled}" th:action="@{/add}" method="post" novalidate>
+            <div class="mb-3">
+                <label for="name" class="form-label">서버 이름</label>
+                <input type="text" class="form-control" id="name" name="name" th:value="${name}"
+                       th:maxlength="${nameMax}" required placeholder="예: 풀잎" aria-describedby="name-help">
+                <div class="form-text" id="name-help" th:text="|한글·영문·숫자·_·- 로 ${nameMax}자까지. 사이트 주소에 쓰입니다 (/server/이름).|">설명</div>
+            </div>
+            <div class="mb-3">
+                <label for="address" class="form-label">서버 주소</label>
+                <input type="text" class="form-control" id="address" name="address" th:value="${address}"
+                       maxlength="260" required placeholder="예: play.example.kr 또는 play.example.kr:25566" aria-describedby="address-help">
+                <div class="form-text" id="address-help">마인크래프트에서 접속할 때 입력하는 주소 그대로. 기본 포트(25565)는 생략할 수 있습니다.</div>
+            </div>
+            <ul class="form-notes">
+                <li>국내(KR) IP의 서버만 등록할 수 있습니다.</li>
+                <li>등록하는 순간 서버가 켜져 있어야 합니다.</li>
+                <li>이미 등록된 서버는 다른 이름으로 다시 등록할 수 없습니다.</li>
+                <li>등록된 서버 이름과 주소는 사이트에 공개됩니다.</li>
+            </ul>
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="agree" name="agree" value="true">
+                <label class="form-check-label" for="agree">
+                    <a th:href="@{/terms}" target="_blank" rel="noopener">이용 약관</a>에 동의합니다.
+                </label>
+            </div>
+            <div class="cf-turnstile mb-3" th:data-sitekey="${siteKey}" data-language="ko"></div>
+            <button type="submit" class="btn btn-primary">추가하기</button>
+        </form>
+    </section>
+    <script th:if="${enabled}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+</main>
+</body>
+</html>

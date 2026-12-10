@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page(title='내 정보 - Minecraft Server Info', noindex=true, content=~{::main}, charts=false)}">
+<head><title>내 정보 - Minecraft Server Info</title></head>
+<body>
+<main class="narrow-page">
+    <div class="page-head">
+        <div><h1 class="page-title">내 정보</h1></div>
+    </div>
+
+    <div class="alert alert-danger notice" role="alert" th:if="${param.confirm != null}">탈퇴합니다에 체크해 주세요.</div>
+
+    <section class="panel mb-section">
+        <dl class="facts">
+            <div><dt>별명</dt><dd th:text="${account.nickname}">Google 회원</dd></div>
+            <div><dt>로그인</dt><dd th:text="|${member.providerLabel} 계정|">Google 계정</dd></div>
+            <div><dt>가입일</dt><dd th:text="${@fmt.time(account.createdAt)}">-</dd></div>
+        </dl>
+    </section>
+
+    <section class="panel mb-section">
+        <div class="panel-head"><h2>내 서버</h2></div>
+        <p class="mb-0">서버 주인 인증은 준비 중입니다.</p>
+    </section>
+
+    <section class="panel panel-danger mb-section">
+        <div class="panel-head"><h2>회원 탈퇴</h2></div>
+        <p>탈퇴하면 회원 정보가 바로 삭제되며 되돌릴 수 없습니다.</p>
+        <form th:action="@{/me/delete}" method="post">
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" name="confirm" value="true" id="confirm" required>
+                <label class="form-check-label" for="confirm">탈퇴합니다</label>
+            </div>
+            <button type="submit" class="btn btn-sm btn-outline-danger">회원 탈퇴</button>
+        </form>
+    </section>
+</main>
+</body>
+</html>

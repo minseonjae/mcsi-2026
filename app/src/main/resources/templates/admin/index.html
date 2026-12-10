@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page(title='관리자 - Minecraft Server Info', noindex=true, content=~{::main}, charts=false)}">
+<head><title>관리자 - Minecraft Server Info</title></head>
+<body>
+<main>
+    <div class="page-head">
+        <div><h1 class="page-title">관리자</h1></div>
+        <form th:action="@{/admin/logout}" method="post"><button class="btn btn-sm btn-secondary">로그아웃</button></form>
+    </div>
+    <div class="alert alert-info" th:if="${message}" th:text="${message}">메시지</div>
+
+    <section class="panel mb-section">
+        <div>
+            <h2 class="h5">방문자</h2>
+            <p class="mb-2"><span th:text="|Today - ${@fmt.num(visitorsToday)}|">Today - 0</span> ·
+                <span th:text="|Total - ${@fmt.num(visitorsTotal)}|">Total - 0</span></p>
+            <table class="table table-sm mb-0" th:if="${!visitorDays.isEmpty()}">
+                <thead><tr><th>날짜</th><th class="text-end">방문자</th></tr></thead>
+                <tbody>
+                <tr th:each="d : ${visitorDays}"><td th:text="${d.date}">2026-12-10</td>
+                    <td class="text-end" th:text="${@fmt.num(d.visitors)}">0</td></tr>
+                </tbody>
+            </table>
+            <p class="text-muted mb-0"><small>최근 14일. 오늘 숫자는 1분마다 저장됩니다.</small></p>
+        </div>
+    </section>
+
+    <section class="panel mb-section">
+        <div>
+            <h2 class="h5">공지</h2>
+            <form th:action="@{/admin/notices}" method="post" class="d-flex gap-2 mb-3">
+                <input type="text" name="message" class="form-control" th:maxlength="${noticeMax}" placeholder="메인 화면에 표시할 공지" required>
+                <button class="btn btn-primary text-nowrap">올리기</button>
+            </form>
+            <table class="table table-sm align-middle mb-0" th:unless="${notices.isEmpty()}">
+                <tr th:each="n : ${notices}">
+                    <td th:text="${n.message}" th:classappend="${n.active} ? '' : 'text-muted text-decoration-line-through'">공지</td>
+                    <td class="text-nowrap small text-muted" th:text="${@fmt.time(n.createdAt)}">시각</td>
+                    <td class="text-nowrap text-end">
+                        <form th:action="@{/admin/notices/{id}/active(id=${n.id})}" method="post" class="d-inline">
+                            <input type="hidden" name="active" th:value="${!n.active}">
+                            <button class="btn btn-sm btn-outline-secondary" th:text="${n.active ? '끄기' : '켜기'}">끄기</button>
+                        </form>
+                        <form th:action="@{/admin/notices/{id}/delete(id=${n.id})}" method="post" class="d-inline">
+                            <button class="btn btn-sm btn-outline-danger">지우기</button>
+                        </form>
+                    </td>
+                </tr>
+            </table>
+        </div>
+    </section>
+
+    <section class="panel mb-section">
+        <div>
+            <h2 class="h5" th:text="|서버 (${servers.size()})|">서버</h2>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle">
+                    <thead><tr><th>#</th><th>이름</th><th>주소</th><th>상태</th><th>등록</th><th>유료 (이 날까지)</th><th class="text-end">관리</th></tr></thead>
+                    <tbody>
+                    <tr th:each="s : ${servers}" th:classappend="${s.deleted} ? 'table-secondary'">
+                        <td th:text="${s.id}">1</td>
+                        <td>
+                            <a th:unless="${s.deleted}" th:href="@{/server/{n}(n=${s.name})}" th:text="${s.name}">이름</a>
+                            <span th:if="${s.deleted}" th:text="${s.name}">이름</span>
+                            <span class="badge bg-warning" th:if="${s.banned}">순위 제외</span>
+                            <span class="badge bg-secondary" th:if="${s.deleted}">삭제됨</span>
+                        </td>
+                        <td class="small" th:text="${s.address}">주소</td>
+                        <td class="small" th:text="${s.online ? '온라인 ' + s.players + '명' : '오프라인'}">상태</td>
+                        <td class="small text-muted text-nowrap" th:text="${@fmt.time(s.createdAt)}">시각</td>
+                        <td class="text-nowrap">
+                            <form th:unless="${s.deleted}" th:action="@{/admin/servers/{id}/premium(id=${s.id})}" method="post"
+                                  class="d-flex gap-1">
+                                <input type="date" name="until" class="form-control form-control-sm" th:value="${s.premiumUntil}"
+                                       th:min="${today}" aria-label="유료 끝나는 날 (비우면 해제)">
+                                <button class="btn btn-sm btn-outline-primary">저장</button>
+                            </form>
+                            <span th:if="${s.deleted}" class="small text-muted" th:text="${s.premiumUntil}"></span>
+                        </td>
+                        <td class="text-end text-nowrap">
+                            <th:block th:unless="${s.deleted}">
+                                <form th:action="@{/admin/servers/{id}/ban(id=${s.id})}" method="post" class="d-inline">
+                                    <input type="hidden" name="banned" th:value="${!s.banned}">
+                                    <button class="btn btn-sm btn-outline-warning" th:text="${s.banned ? '순위 포함' : '순위 제외'}">밴</button>
+                                </form>
+                                <form th:action="@{/admin/servers/{id}/delete(id=${s.id})}" method="post" class="d-inline">
+                                    <button class="btn btn-sm btn-outline-danger">삭제</button>
+                                </form>
+                            </th:block>
+                            <th:block th:if="${s.deleted}">
+                                <form th:action="@{/admin/servers/{id}/restore(id=${s.id})}" method="post" class="d-inline">
+                                    <button class="btn btn-sm btn-outline-success">복구</button>
+                                </form>
+                                <form th:action="@{/admin/servers/{id}/purge(id=${s.id})}" method="post" class="d-inline"
+                                      title="기록까지 모두 지워집니다. 되돌릴 수 없습니다.">
+                                    <label class="small"><input type="checkbox" name="confirm" value="true" required> 확인</label>
+                                    <button class="btn btn-sm btn-danger">완전 삭제</button>
+                                </form>
+                            </th:block>
+                        </td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+            <p class="text-muted small mb-0">유료: 고른 날짜 끝(한국 시각)까지 유료입니다. 날짜를 비우고 저장하면 해제됩니다.
+                완전 삭제는 확인에 체크해야 지워집니다.</p>
+        </div>
+    </section>
+</main>
+</body>
+</html>

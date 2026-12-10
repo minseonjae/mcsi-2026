@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page(title=${server.displayName} + ' 정보 - Minecraft Server Info',
+          description=${server.displayName} + '(' + ${server.address} + ')의 실시간 접속자, 24시간 그래프, 가동률, 붐비는 시간대, 일별 최고 접속자, 장애 기록, 버전과 MOTD 기록입니다.',
+          content=~{::main}, charts=true)}">
+<head><title th:text="|${server.displayName} 정보 - Minecraft Server Info|">서버 정보</title></head>
+<body>
+<main th:with="s=${server}, term=${longTerm}, st=${stats}">
+    <div class="alert alert-success notice" th:if="${added}">서버가 추가되었습니다! 1분 안에 첫 정보가 표시됩니다.</div>
+
+    <div class="page-head">
+        <div class="server-head">
+            <img th:if="${s.hasFavicon}" th:src="@{/icon/{id}.png(id=${s.id})}" class="server-icon" width="56" height="56" alt="">
+            <div>
+                <h1 class="page-title" th:text="|${s.displayName} 정보|">서버 정보</h1>
+                <p class="page-sub">
+                    <button type="button" class="copy-address" th:data-copy="${s.address}" th:text="${s.address}"
+                            title="클릭해서 주소 복사">address</button>
+                    <span class="chip ms-1" th:classappend="${s.checked} ? (${s.online} ? 'chip-ok' : 'chip-bad')"
+                          th:text="${!s.checked ? '확인 전' : (s.online ? '온라인' : '오프라인')}">온라인</span>
+                    <span class="chip" th:if="${s.srvUsed}">SRV</span>
+                    <span class="chip" th:if="${term.allowedDays >= 365}">유료</span>
+                </p>
+            </div>
+        </div>
+        <span class="pill hide-sm"><svg th:replace="~{fragments/icons :: icon('clock')}"></svg>
+            <span th:text="|마지막 확인 ${@fmt.time(s.lastCheckedAt)}|">마지막 확인</span></span>
+    </div>
+
+    <div class="tiles">
+        <div class="tile">
+            <div class="tile-head">접속자 <svg th:replace="~{fragments/icons :: icon('users')}"></svg></div>
+            <div class="tile-value" th:text="${s.online ? @fmt.num(s.players) + ' / ' + @fmt.num(s.maxPlayers) : '-'}">0 / 0</div>
+            <div class="tile-sub" th:text="${!s.online ? '마지막 온라인 ' + @fmt.time(s.lastOnlineAt) : (s.banned ? '순위 제외 서버 (전체 합계에 포함 안 됨)' : '전체 접속자 중 ' + @fmt.pct(s.share))}">-</div>
+        </div>
+        <div class="tile">
+            <div class="tile-head">가동률 <svg th:replace="~{fragments/icons :: icon('pulse')}"></svg></div>
+            <div class="tile-value" th:text="${@fmt.pct(s.uptime)}">0%</div>
+            <div class="tile-sub">최근 30일</div>
+        </div>
+        <div class="tile">
+            <div class="tile-head">오늘 최고 <svg th:replace="~{fragments/icons :: icon('trend')}"></svg></div>
+            <div class="tile-value" th:text="${s.todayPeak == null ? '-' : @fmt.num(s.todayPeak.players) + '명'}">0명</div>
+            <div class="tile-sub" th:text="|어제 대비 ${@fmt.change(s.peakChange)}|">어제 대비</div>
+        </div>
+        <div class="tile">
+            <div class="tile-head">역대 최고 <svg th:replace="~{fragments/icons :: icon('trophy')}"></svg></div>
+            <div class="tile-value" th:text="${s.allTimePeak == null ? '-' : @fmt.num(s.allTimePeak.players) + '명'}">0명</div>
+            <div class="tile-sub" th:text="${@fmt.time(s.allTimePeak?.at)}">-</div>
+        </div>
+    </div>
+
+    <!--/* 요약 숫자 (최근 7일 기준) */-->
+    <div class="tiles tiles-5" th:with="streak=${st.streak}, kind=${st.streak.kind.name()}">
+        <div class="tile">
+            <div class="tile-head">평균 접속자 <svg th:replace="~{fragments/icons :: icon('users')}"></svg></div>
+            <div class="tile-value" th:text="${st.avgPlayers == null ? '-' : @fmt.avg(st.avgPlayers) + '명'}">0명</div>
+            <div class="tile-sub">최근 7일 · 온라인일 때</div>
+        </div>
+        <div class="tile">
+            <div class="tile-head">붐비는 시간 <svg th:replace="~{fragments/icons :: icon('clock')}"></svg></div>
+            <div class="tile-value" th:text="${st.busyHour == null ? '-' : st.busyHour.hour + '시대'}">-</div>
+            <div class="tile-sub" th:text="${st.busyHour == null ? '최근 7일 기록 없음' : '평균 ' + @fmt.avg(st.busyHour.avg) + '명'}">-</div>
+        </div>
+        <div class="tile">
+            <div class="tile-head">연속 가동 <svg th:replace="~{fragments/icons :: icon('pulse')}"></svg></div>
+            <div class="tile-value" th:text="${kind == 'UP' ? @fmt.duration(streak.duration)
+                    : (kind == 'UP_OVER' ? '30일 이상' : (kind == 'DOWN' ? '오프라인' : '-'))}">-</div>
+            <div class="tile-sub" th:text="${kind == 'DOWN' and streak.duration != null
+                    ? @fmt.duration(streak.duration) + '째' : streak.note}">-</div>
+        </div>
+        <div class="tile">
+            <div class="tile-head">장애 <svg th:replace="~{fragments/icons :: icon('server')}"></svg></div>
+            <div class="tile-value" th:text="${s.checked ? st.week.count + '회' : '-'}">0회</div>
+            <div class="tile-sub" th:text="${!s.checked ? '확인 전' : (st.week.count == 0 ? '최근 7일 · 없음'
+                    : '최근 7일 · 총 ' + @fmt.duration(st.week.total))}">-</div>
+        </div>
+        <div class="tile">
+            <div class="tile-head">현재 순위 <svg th:replace="~{fragments/icons :: icon('rank')}"></svg></div>
+            <div class="tile-value" th:text="${st.rank.rank == null ? '-' : st.rank.rank + '위'}">-</div>
+            <div class="tile-sub" th:text="${st.rank.note}">-</div>
+        </div>
+    </div>
+
+    <div class="grid-2">
+        <section class="panel">
+            <div class="panel-head">
+                <h2>접속자</h2>
+                <span class="panel-note">최근 24시간 · 5분 단위 최고값</span>
+            </div>
+            <canvas th:if="${chartJson != null}" data-chart-type="line" role="img"
+                    th:attr="data-chart=${chartJson},aria-label=|${s.displayName}의 최근 24시간 접속자 그래프|"></canvas>
+            <p th:if="${chartJson == null}" class="empty">해당 서버의 그래프 데이터가 존재하지 않습니다.</p>
+        </section>
+        <section class="panel">
+            <div class="panel-head"><h2>서버 정보</h2></div>
+            <div class="motd mb-3" th:utext="${s.motdHtml}">motd</div>
+            <dl class="facts">
+                <div><dt>버전 (서버 표시)</dt><dd th:text="${s.version ?: '-'}">-</dd></div>
+                <div><dt>프로토콜</dt><dd th:text="${s.protocol == null ? '-' : (s.proxy ? '프록시 (여러 버전)' : (s.knownProtocol ? s.versionName + ' (' + s.protocol + ')' : s.versionName))}">-</dd></div>
+                <div><dt>Ping</dt><dd th:text="${s.pingMs == null ? '-' : s.pingMs + 'ms'}">-</dd></div>
+                <div><dt>어제 최고</dt><dd th:text="${s.yesterdayPeak == null ? '기록 없음' : @fmt.num(s.yesterdayPeak.players) + '명'}">-</dd></div>
+                <div th:if="${s.checked and !s.online}"><dt>마지막 온라인</dt><dd th:text="${@fmt.time(s.lastOnlineAt)}">-</dd></div>
+                <div><dt>순위 밴</dt><dd th:text="${s.banned ? '예' : '아니오'}">아니오</dd></div>
+            </dl>
+        </section>
+    </div>
+
+    <section class="panel mb-section">
+        <div class="panel-head flex-wrap">
+            <h2>장기 기록 <span class="panel-note">시간대별 최고·평균 접속자</span></h2>
+            <div class="seg range-buttons" role="group" aria-label="기간">
+                <button type="button" th:each="r, it : ${term.ranges}" th:classappend="${it.first} ? 'active'"
+                        th:disabled="${r.locked}" th:attr="data-range=${r.key},aria-pressed=${it.first}"
+                        th:title="${r.locked ? '유료 서버만 볼 수 있습니다' : null}"
+                        th:text="${r.locked ? r.label + ' (유료)' : r.label}">7일</button>
+            </div>
+        </div>
+        <th:block th:each="r, it : ${term.ranges}" th:unless="${r.locked}">
+            <div th:attr="data-range-panel=${r.key}" th:hidden="${!it.first}">
+                <canvas th:if="${r.chartJson != null}" data-chart-type="series" role="img"
+                        th:attr="data-chart=${r.chartJson},aria-label=|${s.displayName}의 ${r.label} 시간대별 최고·평균 접속자 그래프|"></canvas>
+                <p th:if="${r.chartJson == null}" class="empty">아직 기록이 없습니다.</p>
+                <p class="panel-foot" th:text="|${r.label} 가동률 ${@fmt.pct(r.uptime)}|">가동률</p>
+            </div>
+        </th:block>
+        <p class="panel-foot" th:if="${term.allowedDays < 365}">
+            <a th:href="@{/premium}">유료 서버는 1년치를 볼 수 있습니다</a></p>
+    </section>
+
+    <!--/* 요일·시간대 히트맵 (서울 기준). 색은 CSS 클래스(heat-1~5)로만 칠한다: CSP 때문에 style 속성을 쓰지 않음 */-->
+    <section class="panel mb-section" th:with="heat=${st.heatmap}">
+        <div class="panel-head">
+            <h2>요일·시간대별 접속자</h2>
+            <span class="panel-note" th:text="|${heat.label} · 온라인일 때 평균|">최근 7일</span>
+        </div>
+        <th:block th:unless="${heat.empty()}">
+            <div class="heatmap-scroll">
+                <div class="heatmap" role="img" th:attr="aria-label=${heat.summary}">
+                    <th:block th:each="row : ${heat.rows}">
+                        <span class="heat-day" th:text="${row.day}">월</span>
+                        <span th:each="c : ${row.cells}" class="heat-cell" th:classappend="${c.css}"
+                              th:title="${c.title}"></span>
+                    </th:block>
+                    <span class="heat-day"></span>
+                    <span th:each="h : ${#numbers.sequence(0, 23)}" class="heat-hour"
+                          th:text="${h % 6 == 0 ? h + '시' : ''}"></span>
+                </div>
+            </div>
+            <div class="heat-legend" aria-hidden="true">
+                <span>낮음</span>
+                <span class="heat-legend-num" th:text="|${@fmt.avg(heat.min)}명|">0명</span>
+                <span class="heat-cell heat-1"></span><span class="heat-cell heat-2"></span><span class="heat-cell heat-3"></span><span class="heat-cell heat-4"></span><span class="heat-cell heat-5"></span>
+                <span class="heat-legend-num" th:text="|${@fmt.avg(heat.max)}명|">0명</span>
+                <span>높음</span>
+                <span class="heat-cell heat-none ms-2"></span><span>기록 없음</span>
+            </div>
+        </th:block>
+        <p th:if="${heat.empty()}" class="empty">아직 기록이 없습니다.</p>
+    </section>
+
+    <!--/* 일별 최고 접속자 (막대) + 가동률 (칸). 두 값은 단위가 달라 한 그래프에 겹치지 않는다 */-->
+    <section class="panel mb-section">
+        <div class="panel-head flex-wrap">
+            <h2>일별 최고 접속자·가동률</h2>
+            <div class="seg range-buttons" role="group" aria-label="기간">
+                <button type="button" th:each="r, it : ${st.daily}" th:classappend="${it.first} ? 'active'"
+                        th:disabled="${r.locked}" th:attr="data-range=${r.key},aria-pressed=${it.first}"
+                        th:title="${r.locked ? '유료 서버만 볼 수 있습니다' : null}"
+                        th:text="${r.locked ? r.label + ' (유료)' : r.label}">7일</button>
+            </div>
+        </div>
+        <th:block th:each="r, it : ${st.daily}" th:unless="${r.locked}">
+            <div th:attr="data-range-panel=${r.key}" th:hidden="${!it.first}">
+                <th:block th:if="${r.chartJson != null}">
+                    <canvas data-chart-type="bars" role="img"
+                            th:attr="data-chart=${r.chartJson},aria-label=|${s.displayName}의 ${r.label} 일별 최고 접속자 그래프|"></canvas>
+                    <h3 class="sub-head">일별 가동률</h3>
+                    <div class="uptime-strip" th:classappend="${r.dense} ? 'uptime-strip-dense'" role="img"
+                         th:attr="aria-label=${r.uptimeSummary}">
+                        <span th:each="d : ${r.days}" class="up-cell" th:classappend="${d.css}" th:title="${d.title}"></span>
+                    </div>
+                    <div class="up-legend" aria-hidden="true">
+                        <span><span class="up-cell up-good"></span>99% 이상</span>
+                        <span><span class="up-cell up-warn"></span>90% 이상</span>
+                        <span><span class="up-cell up-bad"></span>90% 미만</span>
+                        <span><span class="up-cell up-none"></span>기록 없음</span>
+                    </div>
+                </th:block>
+                <p th:if="${r.chartJson == null}" class="empty">아직 기록이 없습니다.</p>
+            </div>
+        </th:block>
+    </section>
+
+    <!--/* 응답 속도 + 장애 기록 (장애 = 연속 2회 이상 오프라인) */-->
+    <div class="grid-2">
+        <section class="panel">
+            <div class="panel-head">
+                <h2>응답 속도</h2>
+                <span class="panel-note">최근 7일 · 시간별 평균 (ms)</span>
+            </div>
+            <canvas th:if="${st.pingJson != null}" data-chart-type="ping" role="img"
+                    th:attr="data-chart=${st.pingJson},aria-label=|${s.displayName}의 최근 7일 응답 속도 그래프|"></canvas>
+            <p th:if="${st.pingJson == null}" class="empty">아직 기록이 없습니다.</p>
+        </section>
+        <section class="panel">
+            <div class="panel-head">
+                <h2>장애 기록</h2>
+                <span class="panel-note" th:text="|(최근 ${st.outageDays}일)|">(최근 7일)</span>
+            </div>
+            <ul class="history" th:if="${!st.outages.isEmpty()}">
+                <li th:each="o : ${st.outages}">
+                    <div class="history-value">
+                        <span th:text="${o.clipped ? @fmt.duration(o.duration) + ' 이상' : @fmt.duration(o.duration)}">12분</span>
+                        <span class="chip chip-bad ms-1" th:if="${o.ongoing()}">진행 중</span>
+                    </div>
+                    <!--/* 기간 앞부터 이어진 장애는 시작을 기간 시작으로 자르고 "이전부터" 로 표시 */-->
+                    <div class="history-time" th:text="|${@fmt.minute(o.start)}${o.clipped ? ' 이전부터' : ''} ~${o.ongoing() ? '' : ' ' + @fmt.minute(o.end)}|">-</div>
+                </li>
+            </ul>
+            <p th:if="${st.outages.isEmpty()}" class="empty"
+               th:text="${s.checked ? '최근 ' + st.outageDays + '일 동안 장애가 없었습니다.' : '아직 기록이 없습니다.'}">장애가 없었습니다.</p>
+            <p class="panel-foot">1분마다 확인해 2번 이상 연속으로 응답이 없으면 장애로 봅니다</p>
+        </section>
+    </div>
+
+    <div class="grid-2 grid-2-even">
+        <section class="panel">
+            <div class="panel-head">
+                <h2>버전 기록</h2>
+                <span class="panel-note" th:text="|(최근 ${term.allowedDays}일)|">(최근 7일)</span>
+            </div>
+            <ul class="history" th:if="${!term.versions.isEmpty()}">
+                <li th:each="h : ${term.versions}">
+                    <div class="history-value" th:text="${h.value}">Paper 1.21.4</div>
+                    <div class="history-time" th:text="|${@fmt.time(h.firstSeen)} ~ ${@fmt.time(h.lastSeen)}|">-</div>
+                </li>
+            </ul>
+            <p th:if="${term.versions.isEmpty()}" class="empty">기록이 없습니다.</p>
+        </section>
+        <section class="panel">
+            <div class="panel-head">
+                <h2>MOTD 기록</h2>
+                <span class="panel-note" th:text="|(최근 ${term.allowedDays}일)|">(최근 7일)</span>
+            </div>
+            <ul class="history" th:if="${!term.motds.isEmpty()}">
+                <li th:each="h : ${term.motds}">
+                    <div class="motd" th:utext="${h.value}">motd</div>
+                    <div class="history-time" th:text="|${@fmt.time(h.firstSeen)} ~ ${@fmt.time(h.lastSeen)}|">-</div>
+                </li>
+            </ul>
+            <p th:if="${term.motds.isEmpty()}" class="empty">기록이 없습니다.</p>
+        </section>
+    </div>
+</main>
+</body>
+</html>
