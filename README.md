@@ -70,4 +70,10 @@ cd app
 GitHub Actions 가 push·PR 마다 같은 테스트를 돌립니다 (`.github/workflows/ci.yml`).
 
 ## 라이선스
-[MIT](LICENSE)
+Copyright (C) 2026 SeonJae
+
+[GNU AGPL-3.0](LICENSE)로 배포합니다. 고쳐서 웹사이트로 운영하면 그 소스도 같은 라이선스로 공개해야 합니다.
+
+함께 들어 있는 외부 파일은 각자의 라이선스를 따릅니다.
+- 나눔고딕코딩 글꼴: SIL Open Font License 1.1 (`app/src/main/resources/static/fonts/OFL.txt`)
+- Bootstrap, Bootswatch(Cosmo), Chart.js: MIT (`app/src/main/resources/static/vendor/` 각 파일 머리말)
