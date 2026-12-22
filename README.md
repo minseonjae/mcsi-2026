@@ -70,7 +70,7 @@ cd app
 GitHub Actions 가 push·PR 마다 같은 테스트를 돌립니다 (`.github/workflows/ci.yml`).
 
 ## 라이선스
-Copyright (C) 2026 SeonJae
+Copyright (C) 2026 코딩하는나무 (Codingtree)
 
 [GNU AGPL-3.0](LICENSE)로 배포합니다. 고쳐서 웹사이트로 운영하면 그 소스도 같은 라이선스로 공개해야 합니다.
 
