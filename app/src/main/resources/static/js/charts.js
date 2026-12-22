@@ -1,6 +1,7 @@
 // canvas[data-chart] 를 찾아 그래프를 그린다. 데이터는 서버가 JSON 으로 넣어 준다.
 //   line: {labels, values} (최근 24시간, 라벨은 HH:mm)   series: {labels, series: [{label, values}]}
 //   ping: {labels, values} (시간별 평균 응답 속도 ms)     bars: {labels, values, times} (일별 최고 접속자와 그 시각)
+//   rank: {labels, values, players} (날짜별 순위와 그날 최고 접속자, 1위가 위)
 (function () {
   'use strict';
 
@@ -228,6 +229,70 @@
     });
   }
 
+  // 순위 추이. 숫자가 작을수록 좋으므로 y축을 뒤집어 1위가 맨 위. 순위에 없던 날은 끊김
+  function rankChart(canvas, data) {
+    var players = data.players || [];
+    var color = C.series[0];
+    new Chart(canvas, {
+      type: 'line',
+      data: {
+        labels: data.labels,
+        datasets: [{
+          label: '순위',
+          data: data.values,
+          borderColor: color,
+          backgroundColor: color,
+          borderWidth: 2,
+          borderJoinStyle: 'round',
+          borderCapStyle: 'round',
+          fill: false,
+          pointRadius: pointRadius,
+          pointHoverRadius: 5,
+          pointBorderColor: C.surface,
+          pointHoverBorderWidth: 2,
+          tension: 0,
+          spanGaps: false
+        }]
+      },
+      options: {
+        responsive: true,
+        aspectRatio: canvas.parentNode.clientWidth > 900 ? 3.6 : 2.4,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: false },
+          // "12월 9일 · 3위 (52명)" 한 줄
+          tooltip: Object.assign({}, tooltip, {
+            usePointStyle: false,
+            displayColors: false,
+            callbacks: {
+              title: function () {
+                return '';
+              },
+              label: function (item) {
+                if (item.raw == null) {
+                  return item.label + ' · 순위 없음';
+                }
+                var p = players[item.dataIndex];
+                return item.label + ' · ' + item.raw + '위' + (p != null ? ' (' + num.format(p) + '명)' : '');
+              }
+            }
+          })
+        },
+        scales: {
+          x: axes.x,
+          y: {
+            reverse: true,
+            min: 1,
+            grid: axes.y.grid,
+            border: axes.y.border,
+            ticks: { precision: 0, maxTicksLimit: 5, padding: 8, callback: function (v) { return num.format(v) + '위'; } }
+          }
+        }
+      },
+      plugins: [crosshair]
+    });
+  }
+
   function draw(canvas) {
     if (canvas.dataset.drawn) {
       return;
@@ -244,6 +309,8 @@
       lineChart(canvas, data.labels, data.series, -1);
     } else if (type === 'bars') {
       barChart(canvas, data);
+    } else if (type === 'rank') {
+      rankChart(canvas, data);
     } else if (type === 'ping') {
       lineChart(canvas, data.labels, [{ label: '응답 속도', values: data.values }], -1, unitTooltip('ms', '기록 없음'));
     } else {

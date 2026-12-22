@@ -17,7 +17,7 @@ import info.mcserver.web.ClientIp;
  * IPv6 는 /64 단위로 묶어서 센다 (ClientIp.bucket).
  * 개인정보처리방침의 "최대 1시간 보관" 과 맞춰 window 는 1시간 이하로 둘 것.
  *
- * <p>서버 추가용과 관리자 로그인용을 따로 만든다 (AppConfig).
+ * <p>서버 추가용과 관리자 로그인용을 따로 만든다 (AppConfig). 서버 주인 인증용은 IP 대신 회원 번호로 센다.
  */
 public class AttemptLimiter {
 
@@ -37,9 +37,14 @@ public class AttemptLimiter {
 
     /** 이번 시도를 기록하고, 허용되면 true */
     public boolean tryAcquire(String ip) {
+        return tryAcquireKey(ClientIp.bucket(ip));
+    }
+
+    /** IP 가 아닌 값(예: "member:12")으로 센다. key 는 그대로 쓰므로 부르는 쪽이 정한 값이어야 한다 */
+    public boolean tryAcquireKey(String key) {
         Instant now = clock.instant();
         Instant cutoff = now.minus(window);
-        Deque<Instant> times = attempts.computeIfAbsent(ClientIp.bucket(ip), k -> new ArrayDeque<>());
+        Deque<Instant> times = attempts.computeIfAbsent(key, k -> new ArrayDeque<>());
         synchronized (times) {
             while (!times.isEmpty() && !times.peekFirst().isAfter(cutoff)) {
                 times.pollFirst();

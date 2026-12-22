@@ -111,7 +111,7 @@ class SiteCacheCalcTest {
     void versionsLeaveOutBannedServers() {
         ServerView banned = new ServerView(1, "밴", "example.kr", 25565, true,
                 true, true, 1, 10, 1, "Paper", 769, "", false, false,
-                T0, T0, null, null, null, null, null, 0, false);
+                T0, T0, null, null, null, null, null, 0, false, null);
         List<VersionShare> rows = SiteCache.versions(List.of(banned, server("ok", true, 768, "Paper", null)));
         assertThat(rows).extracting(VersionShare::name).containsExactly("1.21.2-1.21.3");
         assertThat(rows.get(0).servers()).isEqualTo(1);
@@ -214,6 +214,6 @@ class SiteCacheCalcTest {
                 true, online, online ? 1 : null, 10, 1,
                 version, protocol, "", false, false,
                 T0, T0, null, today, null,
-                null, null, 0, false);
+                null, null, 0, false, null);
     }
 }

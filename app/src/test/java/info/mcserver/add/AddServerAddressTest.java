@@ -26,7 +26,7 @@ class AddServerAddressTest {
     private final AtomicInteger lookups = new AtomicInteger();
     private final AddServerService service = new AddServerService(
             new McsiProperties(ZoneId.of("Asia/Seoul"), null, null, null,
-                    new McsiProperties.Add(true, "s", "s", "k", 5, Duration.ofMinutes(10)), null, null, null),
+                    new McsiProperties.Add(true, "s", "s", "k", 5, Duration.ofMinutes(10)), null, null, null, null),
             new AttemptLimiter(Clock.systemUTC(), 5, Duration.ofMinutes(10)),
             (token, ip) -> true,
             address -> {
@@ -65,7 +65,7 @@ class AddServerAddressTest {
         };
         var withSrv = new AddServerService(
                 new McsiProperties(ZoneId.of("Asia/Seoul"), null, null, null,
-                        new McsiProperties.Add(true, "s", "s", "k", 5, Duration.ofMinutes(10)), null, null, null),
+                        new McsiProperties.Add(true, "s", "s", "k", 5, Duration.ofMinutes(10)), null, null, null, null),
                 new AttemptLimiter(Clock.systemUTC(), 5, Duration.ofMinutes(10)), (token, ip) -> true,
                 address -> "KR", AddressPolicy.publicOnly(), srv, null, null, null, Clock.systemUTC());
         var rows = IntStream.rangeClosed(1, 20)

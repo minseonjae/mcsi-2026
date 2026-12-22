@@ -1,7 +1,7 @@
-// 서버 주소 클릭 시 복사
+// 서버 주소, 홍보 배너 코드: 누르면 data-copy 값을 복사
 (function () {
   'use strict';
-  document.querySelectorAll('.copy-address').forEach(function (btn) {
+  document.querySelectorAll('button[data-copy]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       if (!navigator.clipboard) return;
       navigator.clipboard.writeText(btn.dataset.copy).then(function () {
@@ -37,6 +37,19 @@
     btn.addEventListener('click', function () {
       var alert = btn.closest('.alert');
       if (alert) alert.remove();
+    });
+  });
+})();
+
+// 파일 크기 미리 확인 (data-max-bytes). 서버에서도 다시 확인한다
+(function () {
+  'use strict';
+  document.querySelectorAll('input[type="file"][data-max-bytes]').forEach(function (input) {
+    input.addEventListener('change', function () {
+      var max = Number(input.dataset.maxBytes);
+      var file = input.files && input.files[0];
+      input.setCustomValidity(file && file.size > max ? '1MB 이하 파일만 올릴 수 있습니다.' : '');
+      input.reportValidity();
     });
   });
 })();

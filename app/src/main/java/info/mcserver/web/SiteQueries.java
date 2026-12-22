@@ -236,6 +236,60 @@ public class SiteQueries {
                 .list();
     }
 
+    /**
+     * 서버의 날짜별 최고 접속자 순위 (서울 기준 from 이후, 날짜순). 순위 화면(일별 최고)과 같은 규칙:
+     * 밴·삭제되지 않은 서버 중 그날 최고 접속자가 1명 이상인 서버끼리, 많은 순, 같으면 먼저 달성한 서버,
+     * 그것도 같으면(같은 회차) 이름순으로 한 줄씩 매긴다 (SiteCache.rank 와 같게 공동 순위 없음).
+     * 이름은 바이트(코드 포인트) 순 — 자바 문자열 비교와 같다. 이 서버가 기록을 남긴 날짜만 창 함수로 줄 세운다 (ix_daily_stats_date_peak 로 날짜별로 읽음).
+     */
+    public List<DayRank> dailyRanks(long serverId, LocalDate from) {
+        return jdbc.sql("""
+                SELECT stat_date, peak_players, rnk, ranked FROM (
+                    SELECT d.server_id, d.stat_date, d.peak_players,
+                           ROW_NUMBER() OVER (PARTITION BY d.stat_date
+                                              ORDER BY d.peak_players DESC, d.peak_at, CAST(s.name AS BINARY)) AS rnk,
+                           COUNT(*) OVER (PARTITION BY d.stat_date) AS ranked
+                    FROM daily_stats d
+                    JOIN servers s ON s.id = d.server_id
+                    WHERE d.stat_date >= :from AND d.peak_players > 0 AND d.peak_at IS NOT NULL
+                      AND NOT s.banned AND s.deleted_at IS NULL
+                      AND d.stat_date IN (SELECT m.stat_date FROM daily_stats m
+                                          WHERE m.server_id = :id AND m.stat_date >= :from AND m.peak_players > 0)
+                ) r
+                WHERE r.server_id = :id
+                ORDER BY stat_date
+                """)
+                .param("id", serverId).param("from", from)
+                .query((rs, n) -> new DayRank(rs.getObject("stat_date", LocalDate.class), rs.getInt("rnk"),
+                        rs.getInt("peak_players"), rs.getInt("ranked")))
+                .list();
+    }
+
+    /**
+     * 버전·MOTD 가 바뀐 때 (최근 순, limit 개). 종류별 맨 처음 기록된 값은 바뀐 것이 아니라 기록 시작이라 뺀다.
+     * server_history 는 값마다 한 줄(처음·마지막으로 본 때)이라 순서대로 다시 짤 수 없으므로, 이렇게 센다:
+     * 새 값이 1시간 넘게 쓰였고, 그보다 먼저 나온 값들이 새 값이 나오고 1시간 안에 모두 사라졌을 때만 "바뀜".
+     * 돌아가며 바뀌는 MOTD 나 접속자 수가 든 MOTD 는 옛 값이 계속 다시 보이므로 빠진다.
+     * 옛 값으로 되돌린 경우(1.21 → 1.20)는 옛 줄을 다시 쓰므로 잡지 못하고, 그 사이 값도 빠진다.
+     */
+    public List<HistoryChange> historyChanges(long serverId, Instant since, int limit) {
+        return jdbc.sql("""
+                SELECT kind, value, first_seen FROM (
+                    SELECT kind, value, first_seen, last_seen,
+                           ROW_NUMBER() OVER (PARTITION BY kind ORDER BY first_seen, value_hash) AS nth
+                    FROM server_history WHERE server_id = :id
+                ) h
+                WHERE nth > 1 AND first_seen >= :since AND last_seen >= first_seen + INTERVAL 1 HOUR
+                  AND NOT EXISTS (SELECT 1 FROM server_history e
+                                  WHERE e.server_id = :id AND e.kind = h.kind AND e.first_seen < h.first_seen
+                                    AND e.last_seen > h.first_seen + INTERVAL 1 HOUR)
+                ORDER BY first_seen DESC LIMIT :limit
+                """)
+                .param("id", serverId).param("since", toDb(since)).param("limit", limit)
+                .query((rs, n) -> new HistoryChange(rs.getString("kind"), rs.getString("value"), time(rs, "first_seen")))
+                .list();
+    }
+
     /** 가장 오래된 날짜별 기록 (수집 시작일) */
     public Optional<LocalDate> firstRecordDate() {
         return jdbc.sql("SELECT MIN(stat_date) FROM daily_stats").query(LocalDate.class).optional();
@@ -323,5 +377,18 @@ public class SiteQueries {
     }
 
     public record HistoryRow(String value, Instant firstSeen, Instant lastSeen) {
+    }
+
+    /**
+     * @param date    서울 기준 날짜
+     * @param rank    그날 최고 접속자 순위
+     * @param players 그날 최고 접속자
+     * @param of      그날 순위에 든 서버 수
+     */
+    public record DayRank(LocalDate date, int rank, int players, int of) {
+    }
+
+    /** @param kind "VERSION" 또는 "MOTD", at 처음 본 시각 (바뀐 때) */
+    public record HistoryChange(String kind, String value, Instant at) {
     }
 }

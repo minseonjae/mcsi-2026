@@ -75,8 +75,9 @@ public class AdminController {
     String index(Model model) {
         model.addAttribute("servers", jdbc.sql("""
                 SELECT s.id, s.name, s.host, s.port, s.banned, s.created_at, s.deleted_at, s.premium_until,
-                       st.online, st.players, st.last_checked_at
+                       st.online, st.players, st.last_checked_at, o.user_id AS owner_id, o.verified_at
                 FROM servers s LEFT JOIN server_status st ON st.server_id = s.id
+                LEFT JOIN server_owners o ON o.server_id = s.id
                 ORDER BY s.deleted_at IS NOT NULL, s.id
                 """)
                 .query((rs, n) -> new ServerRow(rs.getLong("id"), rs.getString("name"), rs.getString("host"),
@@ -84,7 +85,9 @@ public class AdminController {
                         fromDb(rs.getObject("created_at", LocalDateTime.class)),
                         fromDb(rs.getObject("deleted_at", LocalDateTime.class)),
                         rs.getBoolean("online"), (Integer) rs.getObject("players"),
-                        premiumDate(fromDb(rs.getObject("premium_until", LocalDateTime.class)))))
+                        premiumDate(fromDb(rs.getObject("premium_until", LocalDateTime.class))),
+                        rs.getObject("owner_id", Long.class),
+                        fromDb(rs.getObject("verified_at", LocalDateTime.class))))
                 .list());
         model.addAttribute("notices", jdbc.sql("""
                 SELECT id, message, active, created_at FROM notices ORDER BY id DESC
@@ -201,6 +204,14 @@ public class AdminController {
         return done(ra, end == null ? "유료 기간을 해제했습니다." : "유료 기간을 " + raw + " 까지로 정했습니다.");
     }
 
+    /** 서버 주인 해제. 주인이 쓴 소개·링크·배너도 함께 지워진다 (FK) */
+    @PostMapping("/servers/{id}/owner/delete")
+    String removeOwner(@PathVariable long id, RedirectAttributes ra) {
+        int n = jdbc.sql("DELETE FROM server_owners WHERE server_id = :id").param("id", id).update();
+        log.info("admin: server {} owner removed (rows={})", id, n);
+        return done(ra, n == 0 ? "주인이 없는 서버입니다." : "주인을 해제했습니다. (소개·링크·배너도 지워짐)");
+    }
+
     // ---------------------------------------------------------------- 공지
 
     @PostMapping("/notices")
@@ -249,7 +260,8 @@ public class AdminController {
 
     public record ServerRow(long id, String name, String host, int port, boolean banned,
                             java.time.Instant createdAt, java.time.Instant deletedAt,
-                            boolean online, Integer players, LocalDate premiumUntil) {
+                            boolean online, Integer players, LocalDate premiumUntil,
+                            Long ownerId, java.time.Instant ownerVerifiedAt) {
         public String address() {
             return info.mcserver.web.ServerView.displayAddress(host, port);
         }

@@ -16,6 +16,7 @@ import info.mcserver.web.SiteQueries.Peak;
  * @param version     서버가 보낸 버전 글자 (주인이 바꿀 수 있음, 상세 화면에서만 보여줌)
  * @param protocol    프로토콜 번호 (통계에는 이것을 씀)
  * @param premium     유료 기간 중인지 (1년치 기록을 보여줌)
+ * @param premiumUntil 유료 기간이 끝나는 시각 (유료가 아니면 null)
  */
 public record ServerView(
         long id, String name, String host, int port, boolean banned,
@@ -23,7 +24,7 @@ public record ServerView(
         String version, Integer protocol, String motdHtml, boolean hasFavicon, boolean srvUsed,
         Instant lastCheckedAt, Instant lastOnlineAt,
         Peak allTimePeak, Peak todayPeak, Peak yesterdayPeak,
-        Double uptime, Double peakChange, double share, boolean premium) {
+        Double uptime, Double peakChange, double share, boolean premium, Instant premiumUntil) {
 
     /**
      * 화면에 쓰는 이름. 이름이 이미 "서버"로 끝나면 그대로, 아니면 " 서버"를 붙인다.

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page(title='내 서버 인증 - Minecraft Server Info', noindex=true, content=~{::main}, charts=false)}">
+<head><title>내 서버 인증 - Minecraft Server Info</title></head>
+<body>
+<main class="narrow-page" th:with="t=${target}">
+    <div class="page-head">
+        <div>
+            <h1 class="page-title">내 서버 인증</h1>
+            <p class="page-sub"><a th:href="@{/server/{n}(n=${t.name})}" th:text="${t.name}">서버</a>
+                · <span th:text="${t.address}">play.example.kr</span></p>
+        </div>
+    </div>
+
+    <div class="alert alert-danger notice" role="alert" th:if="${error}" th:text="${error}">오류</div>
+
+    <section class="panel mb-section">
+        <div class="alert alert-secondary" th:if="${ownedByOther}">다른 회원이 이미 인증한 서버입니다.
+            새로 인증하면 주인이 바뀌고, 이전 주인이 쓴 소개·링크·배너는 지워집니다.</div>
+        <ol class="steps">
+            <li>아래 코드를 서버 MOTD 아무 곳에 넣고 서버에 적용하세요.</li>
+            <li>서버가 켜진 상태에서 <strong>확인</strong>을 누르세요. 바로 서버에 접속해 MOTD를 읽습니다.</li>
+            <li>인증되면 MOTD에서 코드를 지워도 됩니다.</li>
+        </ol>
+        <div class="verify-code">
+            <code th:text="${code.code}">mcsi-ABCDEF</code>
+            <button type="button" class="copy-address" th:data-copy="${code.code}">복사</button>
+        </div>
+        <p class="form-notes" th:text="|${@fmt.time(code.expiresAt)}까지 쓸 수 있습니다. 확인은 1시간에 10번까지 할 수 있습니다.|">만료</p>
+        <form th:action="@{/me/servers/{id}/verify(id=${t.id})}" method="post">
+            <button type="submit" class="btn btn-primary">확인</button>
+        </form>
+    </section>
+</main>
+</body>
+</html>

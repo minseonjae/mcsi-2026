@@ -12,15 +12,19 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 
+import info.mcserver.owner.OwnerService;
+
 @Controller
 public class MemberController {
 
     private final LoginProviders providers;
     private final MemberService members;
+    private final OwnerService owners;
 
-    public MemberController(LoginProviders providers, MemberService members) {
+    public MemberController(LoginProviders providers, MemberService members, OwnerService owners) {
         this.providers = providers;
         this.members = members;
+        this.owners = owners;
     }
 
     @GetMapping("/login")
@@ -45,6 +49,7 @@ public class MemberController {
             return "redirect:/login";
         }
         model.addAttribute("account", account.get());
+        model.addAttribute("myServers", owners.ownedServers(member.id()));
         return "me";
     }
 

@@ -2,12 +2,14 @@ package info.mcserver.web;
 
 import java.text.Normalizer;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -54,7 +56,7 @@ public class SiteCache {
     static final int HISTORY_LIMIT = 10;
     /** 요약 숫자·응답 속도 그래프 기간 */
     static final int SUMMARY_DAYS = 7;
-    /** 히트맵 기간: 무료 7일, 유료 4주 */
+    /** 요일별 최고·히트맵 기간: 무료 7일, 유료 4주. 히트맵(시간대별)은 유료만 */
     static final int HEAT_FREE_DAYS = 7;
     static final int HEAT_PREMIUM_DAYS = 28;
     /** 장애를 찾는 기간 (1분 기록 보관 기간) */
@@ -92,6 +94,8 @@ public class SiteCache {
     private final Map<Long, RoundEntry<LongTerm>> longTerms = new ConcurrentHashMap<>();
     /** 서버 상세 추가 통계. 회차가 바뀌면 비운다. 만든 회차(Snapshot)와 함께 둔다 */
     private final Map<Long, RoundEntry<ServerStats>> serverStats = new ConcurrentHashMap<>();
+    /** 유료 분석 (유료 서버만). 회차가 바뀌면 비운다. 만든 회차(Snapshot)와 함께 둔다 */
+    private final Map<Long, RoundEntry<PremiumAnalytics>> analytics = new ConcurrentHashMap<>();
     /**
      * 서버별 끝난 장애 목록. 끝난 장애는 바뀌지 않으므로 회차가 바뀌어도 비우지 않는다
      * (회차마다 1분 기록 30일치를 다시 훑지 않게). 1분 기록은 뒤에 붙기만 한다고 본다.
@@ -158,7 +162,8 @@ public class SiteCache {
                     uptime.get(r.id()), peakChange(todayPeak, yesterdayPeak),
                     // 밴 서버는 전체 합계에 들어가지 않으므로 비율도 0
                     !r.banned() && totalPlayers > 0 ? players / (double) totalPlayers : 0,
-                    r.premiumUntil() != null && r.premiumUntil().isAfter(now)));
+                    r.premiumUntil() != null && r.premiumUntil().isAfter(now),
+                    r.premiumUntil() != null && r.premiumUntil().isAfter(now) ? r.premiumUntil() : null));
         }
 
         Map<String, ServerView> byName = new HashMap<>();
@@ -183,6 +188,7 @@ public class SiteCache {
         serverCharts.clear();
         longTerms.clear();
         serverStats.clear();
+        analytics.clear();
         // 삭제된 서버의 장애 목록은 버린다
         outageScans.keySet().retainAll(Set.copyOf(servers.stream().map(ServerView::id).toList()));
         return s;
@@ -264,6 +270,7 @@ public class SiteCache {
         List<SiteQueries.HourRow> week = hours.stream().filter(h -> !h.at().isBefore(summaryFrom)).toList();
         Instant heatFrom = now.minus(Duration.ofDays(heatDays));
         List<SiteQueries.HourRow> heatHours = hours.stream().filter(h -> !h.at().isBefore(heatFrom)).toList();
+        String heatLabel = heatDays == HEAT_PREMIUM_DAYS ? "최근 4주" : "최근 7일";
 
         // 장애: 1분 기록이 남아 있는 30일 전체에서 찾는다 (연속 가동 시간 계산에도 씀)
         Instant scanFrom = now.minus(Duration.ofDays(OUTAGE_SCAN_DAYS));
@@ -294,11 +301,69 @@ public class SiteCache {
                 ServerStats.streak(server, outages, scanFrom, firstRecord, now, OUTAGE_SCAN_DAYS),
                 ServerStats.downtime(outages, summaryFrom, now),
                 liveRank(snap, server),
-                ServerStats.heatmap(heatHours, zone, heatDays == HEAT_PREMIUM_DAYS ? "최근 4주" : "최근 7일"),
+                ServerStats.weekdayPeaks(dayRows, today.minusDays(heatDays - 1), today, zone, heatLabel),
+                // 시간대별 히트맵은 유료 서버만 (무료 서버는 계산도, 화면에 내보내지도 않는다)
+                server.premium() ? ServerStats.heatmap(heatHours, zone, heatLabel) : null,
                 List.copyOf(daily),
                 ping == null ? null : json.writeValueAsString(ping),
                 ServerStats.outageList(outages, now.minus(Duration.ofDays(outageDays)), now, ServerStats.OUTAGE_LIMIT),
                 outageDays);
+    }
+
+    /**
+     * 유료 분석 (순위 추이, 업데이트 효과, 성적표). 무료 서버는 null: 계산하지 않고 화면에도 숫자를 내보내지 않는다.
+     * 같은 회차 안에서는 한 번만 계산한다. server 는 snap 에서 찾은 값
+     */
+    public PremiumAnalytics analytics(Snapshot snap, ServerView server) {
+        if (!server.premium()) {
+            return null;
+        }
+        return perRound(analytics, snap, server.id(), () -> buildAnalytics(server));
+    }
+
+    private PremiumAnalytics buildAnalytics(ServerView server) {
+        Instant now = clock.instant();
+        LocalDate today = LocalDate.ofInstant(now, zone);
+        // 성적표: 주는 월요일부터, 달은 1일부터 (서울 날짜)
+        LocalDate weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        LocalDate monthStart = today.withDayOfMonth(1);
+        LocalDate prevWeek = weekStart.minusWeeks(1);
+        LocalDate prevMonth = monthStart.minusMonths(1);
+        LocalDate reportFrom = prevMonth.isBefore(prevWeek) ? prevMonth : prevWeek;
+
+        // 순위: 1년치를 한 번 읽어 기간별로 자른다. 밴 서버는 순위에 없으므로 읽지 않는다
+        List<SiteQueries.DayRank> ranks = server.banned() ? List.of()
+                : queries.dailyRanks(server.id(), today.minusDays(PREMIUM_DAYS - 1));
+        List<PremiumAnalytics.RankRange> rankRanges = new ArrayList<>();
+        for (RangeType type : List.of(RangeType.MONTH, RangeType.YEAR)) {
+            var data = PremiumAnalytics.rankData(ranks, today.minusDays(type.days - 1), today);
+            rankRanges.add(new PremiumAnalytics.RankRange(type.key, type.label,
+                    data == null ? null : json.writeValueAsString(data.chart()), data == null ? null : data.summary()));
+        }
+
+        // 업데이트 효과와 성적표에 필요한 시간별 요약을 한 번에 읽는다 (가장 이른 변경 7일 전 또는 지난달 1일부터)
+        List<PremiumAnalytics.UpdateGroup> groups = PremiumAnalytics.groupChanges(
+                queries.historyChanges(server.id(), now.minus(Duration.ofDays(PREMIUM_DAYS)),
+                        PremiumAnalytics.CHANGE_FETCH),
+                PremiumAnalytics.UPDATE_LIMIT);
+        Instant hoursFrom = startOf(reportFrom);
+        for (var g : groups) {
+            Instant from = g.at().truncatedTo(java.time.temporal.ChronoUnit.HOURS).minus(PremiumAnalytics.EFFECT_WINDOW);
+            if (from.isBefore(hoursFrom)) {
+                hoursFrom = from;
+            }
+        }
+        List<SiteQueries.HourRow> hours = queries.hourlySince(server.id(), hoursFrom);
+        List<SiteQueries.DayRow> days = queries.dailySince(server.id(), reportFrom);
+
+        List<PremiumAnalytics.UpdateEffect> updates = groups.stream()
+                .map(g -> PremiumAnalytics.effect(g, hours, now)).toList();
+        List<PremiumAnalytics.Report> reports = List.of(
+                PremiumAnalytics.report("week", "주간", "지난 주", "이번 주", prevWeek, weekStart, 7,
+                        today, now, hours, days, ranks, zone),
+                PremiumAnalytics.report("month", "월간", "지난 달", "이번 달", prevMonth, monthStart,
+                        today.lengthOfMonth(), today, now, hours, days, ranks, zone));
+        return new PremiumAnalytics(List.copyOf(rankRanges), updates, reports);
     }
 
     /**

@@ -9,7 +9,10 @@
 - 서버 상세: 접속자 그래프, 장기 기록(7일 · 유료 1년), 버전·MOTD 변경 기록
 - 서버 추가: Cloudflare Turnstile, 한국 IP만 허용, 내부망 주소 차단
 - 구글 로그인 (키를 넣었을 때만 켜짐)
-- 관리자 화면 (`/admin`): 밴, 숨김·복구·완전 삭제, 공지, 유료 기간 설정
+- 서버 주인 인증 (MOTD에 코드 넣기) → 서버 소개글·링크, 유료 서버는 배너 이미지와 디스코드 장애 알림
+- 홍보 배너 `/banner/{서버 이름}.png` (468×60, 1분마다 새로 그림). 유료 서버는 `?style=dark|light|accent`
+- 유료 서버는 서버 상세 화면에 "유료" 표시와 유료 기간이 나옴 (목록에는 표시 없음)
+- 관리자 화면 (`/admin`): 밴, 숨김·복구·완전 삭제, 공지, 유료 기간 설정, 서버 주인 해제
 
 ## 기술
 | 항목 | 사용 |
@@ -38,8 +41,10 @@ docker compose up -d --build
 
 - 서버 추가는 `TURNSTILE_*`, `KISA_API_KEY` 가 모두 있어야 열립니다.
 - 회원 로그인(Google)은 `GOOGLE_*` 키가 있어야 됩니다. 키가 없으면 로그인 화면에 "준비 중"이라고 나옵니다.
+- 디스코드 장애 알림은 `MCSI_ALERT_KEY`(`openssl rand -base64 32` 로 만든 값)가 있어야 켜집니다. 웹후크 주소를 이 키로 암호화해 저장하므로, 키를 바꾸면 주인들이 주소를 다시 넣어야 합니다. 값이 32바이트 base64 가 아니면 앱이 시작하지 않습니다.
 - 방문자 국가·IP를 Cloudflare 헤더로 판단하므로, 운영할 때는 Cloudflare를 거친 접속만 받도록 앞단을 막아 두세요.
 - 화면은 Content-Security-Policy 로 외부 스크립트를 막습니다. Cloudflare 의 Web Analytics, Rocket Loader 처럼 스크립트를 끼워 넣는 기능은 끄거나, 켤 거라면 `SecurityConfig` 의 정책에 주소를 더하세요.
+- 배너 올리기는 요청 하나가 최대 3MB 입니다. 앞단 프록시(NPM 등)의 요청 크기 제한이 이보다 작으면 늘려 주세요.
 - 앱은 메모리 1GB(`mem_limit`) 안에서 돌고, 자바 힙은 그 75%입니다. 서버 사양에 맞게 `compose.yaml` 에서 조정하세요.
 
 ### 로컬에서 서버 넣어 보기
@@ -68,6 +73,8 @@ cd app
 ./gradlew test   # MariaDB 컨테이너(Testcontainers)로 통합 테스트, Docker 필요
 ```
 GitHub Actions 가 push·PR 마다 같은 테스트를 돌립니다 (`.github/workflows/ci.yml`).
+
+자세한 내용은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)(코드 구조)와 [docs/OPERATIONS.md](docs/OPERATIONS.md)(운영·백업)를 보세요.
 
 ## 라이선스
 Copyright (C) 2026 코딩하는나무 (Codingtree)

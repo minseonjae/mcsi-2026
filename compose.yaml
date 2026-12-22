@@ -27,6 +27,8 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       # 유료 안내 화면의 가격 문구 (예: 월 3,000원). 비어 있으면 "가격 미정"
       PREMIUM_PRICE: ${PREMIUM_PRICE:-}
+      # 디스코드 장애 알림의 웹후크 주소 암호화 키 (32바이트 base64). 비어 있으면 알림 기능은 "준비 중"
+      MCSI_ALERT_KEY: ${MCSI_ALERT_KEY:-}
       # 관리자: 비밀번호가 비어 있거나 12자보다 짧으면 로그인이 막힌다
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}

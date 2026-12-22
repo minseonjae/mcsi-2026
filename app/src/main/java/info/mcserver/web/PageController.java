@@ -16,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.View;
 import org.springframework.web.util.UriUtils;
 
+import info.mcserver.owner.OwnerService;
 import info.mcserver.web.SiteCache.RankEntry;
 import info.mcserver.web.SiteCache.Snapshot;
 
@@ -27,9 +28,11 @@ public class PageController {
     static final int HOME_TOP = 5;
 
     private final SiteCache cache;
+    private final OwnerService owners;
 
-    public PageController(SiteCache cache) {
+    public PageController(SiteCache cache, OwnerService owners) {
         this.cache = cache;
+        this.owners = owners;
     }
 
     @GetMapping("/")
@@ -59,6 +62,12 @@ public class PageController {
         model.addAttribute("chartJson", server.checked() ? cache.serverChart(server.id()) : null);
         model.addAttribute("longTerm", cache.longTerm(snap, server));
         model.addAttribute("stats", cache.serverStats(snap, server));
+        // 유료 분석: 무료 서버는 null (화면에는 무엇이 들어 있는지만 안내)
+        model.addAttribute("analytics", cache.analytics(snap, server));
+        // 인증된 주인이 쓴 소개 (주인이 없으면 null). 바로 반영되도록 캐시하지 않고 매번 읽는다
+        model.addAttribute("intro", owners.intro(server.id()).orElse(null));
+        // 홍보 배너: 무료 서버는 기본 스타일만, 유료 서버는 스타일을 고를 수 있다
+        model.addAttribute("promo", PromoBanner.options(server));
         return "server";
     }
 
@@ -104,7 +113,7 @@ public class PageController {
     }
 
     /** 서버 상세 주소. 이름은 조합형(NFC)이고, "/" 같은 글자도 한 칸 안에 들어가게 인코딩한다 */
-    static String serverPath(String name) {
+    public static String serverPath(String name) {
         return "/server/" + UriUtils.encodePathSegment(Normalizer.normalize(name, Normalizer.Form.NFC),
                 StandardCharsets.UTF_8);
     }

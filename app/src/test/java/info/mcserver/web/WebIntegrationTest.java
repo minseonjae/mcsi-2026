@@ -114,8 +114,12 @@ class WebIntegrationTest {
         String html = get("/server/" + enc("풀잎")).body();
         assertThat(html).contains("풀잎 서버 정보").contains("온라인").contains("120 / 100");
         assertThat(html).contains("Paper 1.21.4").contains("1.21.4 (769)"); // 상세 화면엔 둘 다
-        assertThat(html).contains("<span class=\"mc-l\" style=\"color:#55ff55\">풀잎 </span>");
-        assertThat(html).contains("style=\"color:#ff00aa\">서버</span>");
+        // 한글은 .mc-w 로 감싼다 (75% 크기, 게임처럼 영문의 1.5배 너비)
+        assertThat(html).contains("<span class=\"mc-l\" style=\"color:#55ff55\"><span class=\"mc-w\">풀잎</span> </span>");
+        assertThat(html).contains("style=\"color:#ff00aa\"><span class=\"mc-w\">서버</span></span>");
+        // 게임 서버 목록처럼 줄을 나눈 MOTD 상자: 서버 정보와 MOTD 기록 둘 다
+        assertThat(html).contains("<div class=\"motd mb-3\"><span class=\"motd-text\"><span class=\"mc-l\"");
+        assertThat(html).contains("<div class=\"motd\"><span class=\"motd-text\"><span class=\"mc-l\"");
         assertThat(html).contains("/icon/");
 
         String xss = get("/server/" + enc("작은서버")).body();
@@ -169,11 +173,38 @@ class WebIntegrationTest {
         assertThat(html).contains("<div class=\"tile-value\">1회</div>").contains("최근 7일 · 총 3분");
         assertThat(html).contains("<div class=\"tile-value\">1위</div>").contains("온라인 2개 중");
 
-        // 히트맵: 칸 색은 클래스로만 (style 속성 없음)
-        assertThat(html).contains("요일·시간대별 접속자").contains("title=\"월 21시 · 평균 300명\"")
+        // 요일별 최고: 토요일 12-05 52명(서울 21:14), 화요일 오늘 120명(12:00)이 가장 많음. 막대 길이는 클래스로만
+        assertThat(html).contains("요일별 접속자").contains("최근 7일 · 하루 최고 접속자 기준")
+                .contains("<span class=\"wd-num\">52명</span>").contains("12월 5일 (토) 21:14")
+                .contains("<span class=\"wd-num\">120명</span>").contains("12월 8일 (화) 12:00")
+                .contains("wd-bar wd-bar-20").contains("wd-bar wd-bar-9")
+                .contains("<span class=\"wd-none\">기록 없음</span>")
+                .doesNotContain("class=\"wd-bar wd-bar-20\" style=");
+        // 강조는 가장 많은 화요일 한 줄만, 화면낭독기용 표시도 함께
+        assertThat(html.split("class=\"wd-row wd-top\"", -1)).hasSize(2);
+        assertThat(html).containsPattern("class=\"wd-row wd-top\">\\s*<span class=\"wd-day\">화</span>")
+                .contains("<span class=\"wd-num\">120명</span><span class=\"visually-hidden\"> (가장 많음)</span>")
+                .contains("<ol class=\"wd-list\" role=\"list\">");
+        // 무료 서버: 시간대별 버튼은 잠기고 히트맵은 화면에 아예 없다
+        assertThat(html).contains("data-range=\"weekday\"")
+                .contains("data-range=\"hourly\" aria-pressed=\"false\" disabled")
+                .contains("title=\"유료 서버만 볼 수 있습니다\">시간대별 (유료)</button>")
+                .doesNotContain("data-range-panel=\"hourly\"").doesNotContain("heat-cell")
+                .doesNotContain("class=\"heatmap").doesNotContain("월 21시 · 평균 300명")
+                .doesNotContain("가장 붐비는 때는");
+
+        // 유료 서버: 시간대별 히트맵도 보인다. 칸 색은 클래스로만 (style 속성 없음)
+        jdbc.sql("UPDATE servers SET premium_until = :t WHERE name = '풀잎'")
+                .param("t", java.time.LocalDateTime.of(2027, 1, 1, 0, 0)).update();
+        cache.refresh();
+        String premium = get("/server/" + enc("풀잎")).body();
+        assertThat(premium).contains("최근 4주 · 하루 최고 접속자 기준").contains("12월 5일 (토) 21:14")
+                .doesNotContain("시간대별 (유료)").contains("data-range-panel=\"hourly\" hidden")
+                .contains("data-range=\"hourly\" aria-pressed=\"false\">시간대별</button>")
+                .contains("최근 4주 · 온라인일 때 평균").contains("title=\"월 21시 · 평균 300명\"")
                 .contains("heat-5").contains("heat-none").contains("role=\"img\"")
                 .contains("가장 붐비는 때는 월요일 21시");
-        assertThat(html).doesNotContain("class=\"heat-cell heat-5\" style=");
+        assertThat(premium).doesNotContain("class=\"heat-cell heat-5\" style=");
 
         // 일별 기록: 첫 기록(12-05)부터, 기록 없는 12-06 은 빈칸
         assertThat(html).contains("일별 최고 접속자·가동률").contains("data-chart-type=\"bars\"")
@@ -281,7 +312,7 @@ class WebIntegrationTest {
         cache.refresh();
         var res = get("/server/" + enc("새서버"));
         assertThat(res.statusCode()).isEqualTo(200);
-        assertThat(res.body()).contains("요일·시간대별 접속자").contains("일별 최고 접속자·가동률").contains("장애 기록")
+        assertThat(res.body()).contains("요일별 접속자").contains("일별 최고 접속자·가동률").contains("장애 기록")
                 .contains("아직 기록이 없습니다.").contains("확인 전").doesNotContain("data-chart-type=\"bars\"")
                 .doesNotContain("data-chart-type=\"ping\"");
 
@@ -295,8 +326,8 @@ class WebIntegrationTest {
         cache.refresh();
         String html = get("/server/" + enc("풀잎")).body();
         assertThat(html).contains("최근 4주").contains("(최근 30일)").doesNotContain("(유료)");
-        // 장기 기록과 일별 기록 모두 1년 기간이 열린다
-        assertThat(html.split("data-range-panel=\"1y\"", -1).length - 1).isEqualTo(2);
+        // 장기 기록, 일별 기록, 순위 추이(유료 분석) 모두 1년 기간이 열린다
+        assertThat(html.split("data-range-panel=\"1y\"", -1).length - 1).isEqualTo(3);
         assertThat(html).contains("최근 30일 동안 장애가 없었습니다.");
     }
 
@@ -306,7 +337,8 @@ class WebIntegrationTest {
         seedOlderThanAWeek(id);
         cache.refresh();
         String free = get("/server/" + enc("풀잎")).body();
-        assertThat(free).doesNotContain("수 21시 · 평균 250명").doesNotContain("11월 23일");
+        assertThat(free).doesNotContain("수 21시 · 평균 250명").doesNotContain("11월 23일")
+                .doesNotContain("11월 18일");
 
         jdbc.sql("UPDATE servers SET premium_until = :t WHERE name = '풀잎'")
                 .param("t", java.time.LocalDateTime.of(2027, 1, 1, 0, 0)).update();
@@ -315,13 +347,246 @@ class WebIntegrationTest {
         // 20일 전(수요일 서울 21시) 히트맵 칸, 15일 전 장애가 4주·30일 기간 안에 보인다
         assertThat(premium).contains("title=\"수 21시 · 평균 250명\"")
                 .contains("11월 23일 09:00 ~ 11월 23일 09:02");
+        // 20일 전 수요일 하루 최고도 4주 요일별 기록에 들어간다
+        assertThat(premium).contains("<span class=\"wd-num\">260명</span>").contains("11월 18일 (수) 21:30");
     }
 
-    /** 2026-11-18 12:00Z(수 서울 21시) 한 시간 평균 250명, 2026-11-23 00:00Z 부터 2분 장애 */
+    // ---------------------------------------------------------------- 유료 분석
+
+    @Test
+    void freeServerShowsOnlyAnAnalyticsTeaser() throws Exception {
+        long id = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        seedAnalytics(id);
+        cache.refresh();
+        assertThat(cache.analytics(cache.get(), cache.get().find("풀잎"))).isNull();
+
+        String html = get("/server/" + enc("풀잎")).body();
+        // 무엇이 들어 있는지와 안내 링크만. 분석 숫자·그래프는 화면에 없다
+        assertThat(html).contains("유료 분석").contains("순위 추이").contains("업데이트 효과").contains("성적표")
+                .contains("유료 서버 안내 보기").contains("href=\"/premium\"")
+                .contains("<span class=\"chip chip-premium ms-1\">유료</span>");
+        assertThat(html).doesNotContain("data-chart-type=\"rank\"").doesNotContain("report-table")
+                .doesNotContain("effect-line").doesNotContain("class=\"chg").doesNotContain("계단")
+                .doesNotContain("40명 → 52명").doesNotContain("<span class=\"mc-w\">이벤트</span>")
+                .doesNotContain("data-range=\"week\"").doesNotContain("최고 순위");
+        assertThat(get("/premium").body()).contains("유료 분석 (순위 추이, 업데이트 효과, 성적표)");
+    }
+
+    @Test
+    void premiumServerShowsRankTrendUpdateEffectAndReport() throws Exception {
+        long id = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        seedAnalytics(id);
+        setPremium("풀잎");
+        String html = get("/server/" + enc("풀잎")).body();
+
+        // 순위 추이: 12-05 는 밴 서버를 빼고 2위, 오늘은 1위. 순위에 없던 날은 끊김(null)
+        assertThat(html).contains("<h2>유료 분석</h2>").contains("data-chart-type=\"rank\"")
+                .contains("data-range=\"30d\"").contains("data-range-panel=\"1y\"")
+                .contains("[2,null,null,1]").contains("최고 1위 (12월 8일, 120명) · 최근 1위 (12월 8일)");
+
+        // 업데이트 효과: 11-20 버전·MOTD 를 함께 바꿈 (서울 21:10). 바뀐 시간(999명)은 빼고 전후 7일 비교
+        assertThat(html).contains("Paper 1.21.3").contains("<span class=\"mc-w\">이벤트</span>")
+                .contains("평균 40명 → 52명").contains("(+30%)").contains("최고 60명 → 80명").contains("(+33%)")
+                .contains("11월 20일 21:10 · 전후 7일");
+        // 12-07 변경은 그 뒤 기록이 부족하다. 처음 기록된 값과 1분만 쓴 값은 변경으로 보지 않는다
+        assertThat(html).contains("Paper 1.21.4-b").contains("비교할 기록 부족")
+                .doesNotContain("Paper 1.21.1</span>");
+        assertThat(html.split("class=\"effect-line\"", -1).length - 1).isEqualTo(2);
+
+        // 성적표: 지난 주(11-30~12-06) 대 이번 주(12-07~오늘)
+        assertThat(html).contains("지난 주 11월 30일~12월 6일 · 이번 주 12월 7일~오늘 (7일 중 2일째)")
+                .contains("지난 달 11월 1일~11월 30일 · 이번 달 12월 1일~오늘 (31일 중 8일째)")
+                .contains("data-range=\"week\"").contains("data-range-panel=\"month\" hidden");
+        assertThat(html).containsPattern("<td>평균 접속자</td>\\s*<td class=\"num\">50명</td>\\s*<td class=\"num\">120명</td>"
+                        + "\\s*<td class=\"num\"><span class=\"chg chg-good\">\\+140%</span>")
+                .containsPattern("<td>최고 접속자</td>\\s*<td class=\"num\">52명</td>\\s*<td class=\"num\">120명</td>")
+                .containsPattern("<td>가동률</td>\\s*<td class=\"num\">100.0%</td>\\s*<td class=\"num\">100.0%</td>"
+                        + "\\s*<td class=\"num\"><span class=\"chg\">0%p</span>")
+                .containsPattern("<td>최고 순위</td>\\s*<td class=\"num\">2위</td>\\s*<td class=\"num\">1위</td>"
+                        + "\\s*<td class=\"num\"><span class=\"chg chg-good\">1계단 상승</span>");
+        assertThat(html).doesNotContain("유료 서버 안내 보기");
+    }
+
+    @Test
+    void premiumAnalyticsRenderForNewOfflineAndBannedServers() throws Exception {
+        small.close();
+        clock.advance(Duration.ofMinutes(1));
+        collector.collectOnce();
+        addServer("새서버", "127.0.0.1", 1, false); // 아직 한 번도 확인 안 됨
+        setPremium("새서버");
+        setPremium("작은서버");
+        setPremium("밴서버");
+
+        var fresh = get("/server/" + enc("새서버"));
+        assertThat(fresh.statusCode()).isEqualTo(200);
+        assertThat(fresh.body()).contains("<h2>유료 분석</h2>").contains("아직 순위 기록이 없습니다.")
+                .contains("최근 1년 동안 바뀐 기록이 없습니다.").contains("report-table")
+                .doesNotContain("data-chart-type=\"rank\"");
+
+        var offline = get("/server/" + enc("작은서버"));
+        assertThat(offline.statusCode()).isEqualTo(200);
+        assertThat(offline.body()).contains("오프라인").contains("<h2>유료 분석</h2>").contains("data-chart-type=\"rank\"");
+
+        var banned = get("/server/" + enc("밴서버"));
+        assertThat(banned.statusCode()).isEqualTo(200);
+        assertThat(banned.body()).contains("순위 제외 서버라 순위 기록이 없습니다.")
+                .doesNotContain("data-chart-type=\"rank\"");
+    }
+
+    @Test
+    void analyticsAreBuiltOncePerRound() throws Exception {
+        setPremium("풀잎");
+        SiteCache.Snapshot snap = cache.get();
+        var first = cache.analytics(snap, snap.find("풀잎"));
+        assertThat(cache.analytics(snap, snap.find("풀잎"))).isSameAs(first);
+        clock.advance(Duration.ofMinutes(1));
+        collector.collectOnce();
+        SiteCache.Snapshot next = cache.get();
+        assertThat(cache.analytics(next, next.find("풀잎"))).isNotSameAs(first);
+        // 옛 회차를 읽은 요청은 새 회차 칸을 채우지 않는다
+        assertThat(cache.analytics(snap, snap.find("풀잎"))).isNotSameAs(cache.analytics(next, next.find("풀잎")));
+    }
+
+    @Test
+    void dailyRanksFollowPeakRankingRules() {
+        long leaf = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        long small = jdbc.sql("SELECT id FROM servers WHERE name = '작은서버'").query(Long.class).single();
+        long banned = jdbc.sql("SELECT id FROM servers WHERE name = '밴서버'").query(Long.class).single();
+        addServer("지운서버", "127.0.0.2", 25565, false);
+        long deleted = jdbc.sql("SELECT id FROM servers WHERE name = '지운서버'").query(Long.class).single();
+        jdbc.sql("UPDATE servers SET deleted_at = NOW() WHERE id = :id").param("id", deleted).update();
+        // 12-01: 같은 50명이면 먼저 달성한 서버가 위. 밴·삭제 서버와 0명 서버는 순위에 없다
+        daily(leaf, "2026-12-01", 50, "2026-12-01 10:00:00");
+        daily(small, "2026-12-01", 50, "2026-12-01 09:00:00");
+        daily(banned, "2026-12-01", 900, "2026-12-01 09:00:00");
+        daily(deleted, "2026-12-01", 800, "2026-12-01 09:00:00");
+        // 12-02: 풀잎은 0명이라 순위 없음
+        daily(leaf, "2026-12-02", 0, null);
+        daily(small, "2026-12-02", 3, "2026-12-02 09:00:00");
+
+        assertThat(queries.dailyRanks(leaf, java.time.LocalDate.of(2026, 12, 1))).containsExactly(
+                new SiteQueries.DayRank(java.time.LocalDate.of(2026, 12, 1), 2, 50, 2),
+                new SiteQueries.DayRank(java.time.LocalDate.of(2026, 12, 8), 1, 120, 2));
+        assertThat(queries.dailyRanks(small, java.time.LocalDate.of(2026, 12, 2))).extracting(SiteQueries.DayRank::rank)
+                .containsExactly(1, 2);
+        assertThat(queries.dailyRanks(banned, java.time.LocalDate.of(2026, 12, 1))).isEmpty();
+    }
+
+    @Test
+    void historyChangesSkipFirstValueAndShortLivedValues() {
+        long leaf = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        seedAnalytics(leaf);
+        var changes = queries.historyChanges(leaf, Instant.parse("2025-12-08T00:00:00Z"), 10);
+        assertThat(changes).extracting(SiteQueries.HistoryChange::value)
+                .containsExactly("Paper 1.21.4-b", "Paper 1.21.3", "§e11월 이벤트");
+        assertThat(queries.historyChanges(leaf, Instant.parse("2026-12-01T00:00:00Z"), 10))
+                .extracting(SiteQueries.HistoryChange::value).containsExactly("Paper 1.21.4-b");
+    }
+
+    @Test
+    void dailyRanksBreakTiesByNameLikeTheRankingPage() {
+        long leaf = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        long small = jdbc.sql("SELECT id FROM servers WHERE name = '작은서버'").query(Long.class).single();
+        // 같은 회차에 같은 최고값: 공동 순위 없이 이름순 (순위 화면과 같게). '작은서버' < '풀잎'
+        daily(leaf, "2026-12-03", 70, "2026-12-03 10:00:00");
+        daily(small, "2026-12-03", 70, "2026-12-03 10:00:00");
+        assertThat(queries.dailyRanks(small, java.time.LocalDate.of(2026, 12, 3))).first()
+                .isEqualTo(new SiteQueries.DayRank(java.time.LocalDate.of(2026, 12, 3), 1, 70, 2));
+        assertThat(queries.dailyRanks(leaf, java.time.LocalDate.of(2026, 12, 3))).first()
+                .isEqualTo(new SiteQueries.DayRank(java.time.LocalDate.of(2026, 12, 3), 2, 70, 2));
+    }
+
+    @Test
+    void recurringMotdsAreNotUpdates() {
+        long leaf = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        // 돌아가며 바뀌는 MOTD: A, B 가 이틀 동안 번갈아 나온다 (값마다 한 줄이라 처음·마지막 본 때만 남음)
+        history(leaf, "MOTD", "§a공지 A", "2026-12-05 00:00:00", "2026-12-07 23:00:00");
+        history(leaf, "MOTD", "§b공지 B", "2026-12-05 00:01:00", "2026-12-07 23:01:00");
+        // 접속자 수가 든 MOTD: 같은 숫자가 몇 시간 뒤 다시 나온다
+        history(leaf, "MOTD", "§e접속자 41명", "2026-12-06 00:00:00", "2026-12-07 22:00:00");
+        // 진짜 버전 변경 하나: 옛 값은 바뀐 뒤 다시 나오지 않는다
+        history(leaf, "VERSION", "Paper 1.21.1", "2026-12-01 00:00:00", "2026-12-04 00:00:00");
+        history(leaf, "VERSION", "Paper 1.21.3", "2026-12-04 00:01:00", "2026-12-07 00:00:00");
+        assertThat(queries.historyChanges(leaf, Instant.parse("2026-12-01T00:00:00Z"), 10))
+                .extracting(SiteQueries.HistoryChange::value).containsExactly("Paper 1.21.3");
+    }
+
+    @Test
+    void updateToAnEmptyMotdSaysSo() throws Exception {
+        long id = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        history(id, "MOTD", "§b옛 MOTD", "2026-11-01 00:00:00", "2026-11-20 12:00:00");
+        history(id, "MOTD", "§a§l", "2026-11-20 12:10:00", "2026-12-01 00:00:00");
+        setPremium("풀잎");
+        String html = get("/server/" + enc("풀잎")).body();
+        assertThat(html).contains("<span class=\"chip\">MOTD</span>").contains("(빈 MOTD)")
+                .contains("<span class=\"chip chip-premium\">유료</span>");
+    }
+
+    /**
+     * 유료 분석용 기록 (지금: 서울 12-08 12:01).
+     * 버전: 1.21.1(처음 값) → 11-20 12:30Z 1.21.3 → 12-07 00:00Z 1.21.4-b → 12-08 1.21.4(setUp, 1분만 씀).
+     * MOTD: 옛 MOTD(처음 값) → 11-20 12:10Z "11월 이벤트" → 12-08 setUp 값(1분만 씀).
+     * 시간별: 11-19 부터 30시간 평균 40·최고 60, 바뀐 시간 999명, 11-21 부터 30시간 평균 52·최고 80, 12-05 한 시간 50명.
+     * 날짜별: 12-05 풀잎 52명(2위), 작은서버 80명, 밴서버 500명.
+     */
+    private void seedAnalytics(long id) {
+        history(id, "VERSION", "Paper 1.21.1", "2026-11-01 00:00:00", "2026-11-20 12:00:00");
+        history(id, "VERSION", "Paper 1.21.3", "2026-11-20 12:30:00", "2026-12-07 00:00:00");
+        history(id, "VERSION", "Paper 1.21.4-b", "2026-12-07 00:00:00", "2026-12-07 05:00:00");
+        history(id, "MOTD", "§b옛 MOTD", "2026-11-01 00:00:00", "2026-11-20 12:00:00");
+        history(id, "MOTD", "§e11월 이벤트", "2026-11-20 12:10:00", "2026-12-01 00:00:00");
+        for (int i = 0; i < 30; i++) {
+            hourly(id, Instant.parse("2026-11-19T00:00:00Z").plus(Duration.ofHours(i)), 40, 60);
+            hourly(id, Instant.parse("2026-11-21T00:00:00Z").plus(Duration.ofHours(i)), 52, 80);
+        }
+        hourly(id, Instant.parse("2026-11-20T12:00:00Z"), 999, 999);
+        hourly(id, Instant.parse("2026-12-05T12:00:00Z"), 50, 52);
+        daily(id, "2026-12-05", 52, "2026-12-05 12:14:00");
+        daily(jdbc.sql("SELECT id FROM servers WHERE name = '작은서버'").query(Long.class).single(),
+                "2026-12-05", 80, "2026-12-05 10:00:00");
+        daily(jdbc.sql("SELECT id FROM servers WHERE name = '밴서버'").query(Long.class).single(),
+                "2026-12-05", 500, "2026-12-05 10:00:00");
+    }
+
+    private void setPremium(String name) {
+        jdbc.sql("UPDATE servers SET premium_until = :t WHERE name = :n")
+                .param("t", java.time.LocalDateTime.of(2027, 1, 1, 0, 0)).param("n", name).update();
+        cache.refresh();
+    }
+
+    private void history(long id, String kind, String value, String first, String last) {
+        jdbc.sql("""
+                INSERT INTO server_history (server_id, kind, value_hash, value, first_seen, last_seen)
+                VALUES (:id, :kind, UNHEX(SHA2(:value, 256)), :value, :first, :last)
+                """).param("id", id).param("kind", kind).param("value", value)
+                .param("first", first).param("last", last).update();
+    }
+
+    /** 한 시간 내내(60번) 온라인, 평균 avg 명 */
+    private void hourly(long id, Instant hour, int avg, int max) {
+        jdbc.sql("""
+                INSERT INTO hourly_stats (server_id, hour_at, checks, online_checks, players_sum, players_max, ping_sum, ping_checks)
+                VALUES (:id, :at, 60, 60, :sum, :max, 0, 0)
+                """).param("id", id).param("at", java.time.LocalDateTime.ofInstant(hour, java.time.ZoneOffset.UTC))
+                .param("sum", 60L * avg).param("max", max).update();
+    }
+
+    private void daily(long id, String date, int peak, String peakAt) {
+        jdbc.sql("""
+                INSERT INTO daily_stats (server_id, stat_date, peak_players, peak_at, checks, online_checks)
+                VALUES (:id, :d, :peak, :at, 1440, 1440)
+                """).param("id", id).param("d", date).param("peak", peak).param("at", peakAt).update();
+    }
+
+    /** 2026-11-18 12:00Z(수 서울 21시) 한 시간 평균 250명·그날 최고 260명(서울 21:30), 2026-11-23 00:00Z 부터 2분 장애 */
     private void seedOlderThanAWeek(long id) {
         jdbc.sql("""
                 INSERT INTO hourly_stats (server_id, hour_at, checks, online_checks, players_sum, players_max, ping_sum, ping_checks)
                 VALUES (:id, '2026-11-18 12:00:00', 60, 60, 15000, 260, 2400, 60)
+                """).param("id", id).update();
+        jdbc.sql("""
+                INSERT INTO daily_stats (server_id, stat_date, peak_players, peak_at, checks, online_checks)
+                VALUES (:id, '2026-11-18', 260, '2026-11-18 12:30:00', 1440, 1440)
                 """).param("id", id).update();
         snapshot(id, "2026-11-23 00:00:00", false);
         snapshot(id, "2026-11-23 00:01:00", false);
@@ -541,6 +806,44 @@ class WebIntegrationTest {
         var req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .header("CF-Connecting-IP", ip).header("User-Agent", userAgent).build();
         assertThat(http.send(req, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+    }
+
+    /**
+     * 실제 Tomcat 에서 multipart 폼(배너 올리기)의 _csrf 값을 CSRF 검사가 읽는지.
+     * 토큰이 맞으면 CSRF 검사를 지나 로그인 확인에서 /login 으로, 토큰이 없으면 403.
+     */
+    @Test
+    void multipartFormsCarryTheCsrfToken() throws Exception {
+        var page = get("/admin/login");
+        String cookie = page.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
+        var m = java.util.regex.Pattern.compile("name=\"_csrf\" value=\"([^\"]+)\"").matcher(page.body());
+        assertThat(m.find()).isTrue();
+        String token = m.group(1);
+
+        assertThat(postMultipart("/me/servers/1/banner", cookie, token).statusCode()).isEqualTo(302);
+        assertThat(postMultipart("/me/servers/1/banner", cookie, token).headers().firstValue("Location"))
+                .hasValueSatisfying(l -> assertThat(l).endsWith("/login"));
+        assertThat(postMultipart("/me/servers/1/banner", cookie, null).statusCode()).isEqualTo(403);
+    }
+
+    private HttpResponse<String> postMultipart(String path, String cookie, String csrf) throws Exception {
+        String boundary = "mcsi-test-boundary";
+        var body = new StringBuilder();
+        if (csrf != null) {
+            body.append("--").append(boundary).append("\r\n")
+                    .append("Content-Disposition: form-data; name=\"_csrf\"\r\n\r\n").append(csrf).append("\r\n");
+        }
+        body.append("--").append(boundary).append("\r\n")
+                .append("Content-Disposition: form-data; name=\"banner\"; filename=\"b.png\"\r\n")
+                .append("Content-Type: image/png\r\n\r\n").append("not really a png").append("\r\n")
+                .append("--").append(boundary).append("--\r\n");
+        var req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Accept", "text/html,*/*;q=0.8")
+                .header("Cookie", cookie)
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
+                .build();
+        return http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
     private void assertRedirect(String from, String to) throws Exception {

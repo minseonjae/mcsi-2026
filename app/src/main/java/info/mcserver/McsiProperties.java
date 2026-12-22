@@ -12,13 +12,13 @@ import jakarta.validation.constraints.NotNull;
 
 /**
  * application.yml 의 {@code mcsi.*} 설정. 꼭 있어야 하는 값이 빠지면 앱이 시작하지 않는다.
- * login, premium, security 는 없어도 되는 설정이라 검사하지 않는다 (코드에서 null 을 확인함).
+ * login, premium, security, alerts 는 없어도 되는 설정이라 검사하지 않는다 (코드에서 null 을 확인함).
  */
 @Validated
 @ConfigurationProperties("mcsi")
 public record McsiProperties(@NotNull ZoneId zone, @NotNull @Valid Collector collector, Visitors visitors,
                              Security security, @NotNull @Valid Add add, @NotNull @Valid Admin admin,
-                             Login login, Premium premium) {
+                             Login login, Premium premium, Alerts alerts) {
 
     /**
      * @param snapshotRetention 1분 기록 보관 기간
@@ -69,5 +69,13 @@ public record McsiProperties(@NotNull ZoneId zone, @NotNull @Valid Collector col
 
     /** @param price 유료 가격 표시 문구 (예: "월 3,000원"). 비어 있으면 "가격 미정" */
     public record Premium(String price) {
+    }
+
+    /**
+     * 디스코드 장애 알림.
+     *
+     * @param key 웹후크 주소를 암호화하는 AES-256 키 (32바이트를 base64 로). 비어 있으면 알림 기능을 닫는다
+     */
+    public record Alerts(String key) {
     }
 }

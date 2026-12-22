@@ -16,10 +16,17 @@ public class Fmt {
 
     private final DateTimeFormatter dateTime;
     private final DateTimeFormatter dayMinute;
+    private final DateTimeFormatter fullDate;
 
     public Fmt(McsiProperties props) {
         this.dateTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(props.zone());
         this.dayMinute = DateTimeFormatter.ofPattern("M월 d일 HH:mm").withZone(props.zone());
+        this.fullDate = DateTimeFormatter.ofPattern("yyyy년 M월 d일").withZone(props.zone());
+    }
+
+    /** "2027년 12월 11일" (유료 기간처럼 날짜만 필요한 곳) */
+    public String date(Instant instant) {
+        return instant == null ? "-" : fullDate.format(instant);
     }
 
     /** "12월 9일 21:14" (장애 기록처럼 초까지 필요 없는 곳) */
@@ -35,7 +42,7 @@ public class Fmt {
         return durationText(d);
     }
 
-    static String durationText(Duration d) {
+    public static String durationText(Duration d) {
         if (d == null) {
             return "-";
         }

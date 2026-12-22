@@ -16,6 +16,13 @@ spring:
     time-zone: Asia/Seoul
   lifecycle:
     timeout-per-shutdown-phase: 8s # docker stop 은 10초 뒤 강제 종료하므로 그 안에 끝낸다
+  servlet:
+    multipart:
+      # 배너 올리기. 앱은 1MB 까지만 받지만, 조금 큰 파일에도 안내 문구가 나오도록 여유를 둔다
+      # (이보다 크면 CSRF 토큰을 읽기 전에 막혀 오류 화면이 나온다)
+      max-file-size: 2MB
+      max-request-size: 3MB
+      file-size-threshold: 2MB # 받은 파일을 임시 파일로 쓰지 않고 메모리에만 둔다
   web:
     # 한국어 사이트. 방문자 브라우저 언어와 상관없이 Content-Language: ko-KR
     locale: ko_KR
@@ -88,6 +95,10 @@ mcsi:
     google-client-secret: ${GOOGLE_CLIENT_SECRET:}
   premium:
     price: ${PREMIUM_PRICE:} # 유료 안내 화면의 가격 문구. 비어 있으면 "가격 미정"
+  alerts:
+    # 디스코드 웹후크 주소 암호화 키 (openssl rand -base64 32). 비어 있으면 알림 기능은 "준비 중"
+    # 바꾸면 저장된 주소를 읽을 수 없어 주인이 다시 넣어야 한다
+    key: ${MCSI_ALERT_KEY:}
   admin:
     username: ${ADMIN_USERNAME:admin}
     password: ${ADMIN_PASSWORD:}

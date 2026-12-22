@@ -16,7 +16,7 @@ import org.springframework.web.util.HtmlUtils;
 @RestController
 public class SitemapController {
 
-    static final String SITE = "https://mc-server.info";
+    public static final String SITE = "https://mc-server.info";
 
     private final SiteCache cache;
 

@@ -19,6 +19,8 @@ import info.mcserver.web.ServerStats.OutageEntry;
 import info.mcserver.web.ServerStats.Streak;
 import info.mcserver.web.ServerStats.StreakKind;
 import info.mcserver.web.ServerStats.UptimeDay;
+import info.mcserver.web.ServerStats.WeekdayPeak;
+import info.mcserver.web.ServerStats.WeekdayPeaks;
 import info.mcserver.web.SiteQueries.DayRow;
 import info.mcserver.web.SiteQueries.HourRow;
 import info.mcserver.web.SiteQueries.Outage;
@@ -204,6 +206,86 @@ class ServerStatsTest {
                 .isEqualTo(StreakKind.NONE);
     }
 
+    // ---------------------------------------------------------------- 요일별 최고
+
+    @Test
+    void weekdayPeaksPickHighestDayPerSeoulWeekdayWithSeoulTime() {
+        LocalDate today = LocalDate.of(2026, 12, 8); // 화
+        List<DayRow> rows = List.of(
+                // 화요일 두 번: 12-01 80명 < 12-08 120명 (서울 12-08 00:30 = UTC 12-07 15:30)
+                new DayRow(LocalDate.of(2026, 12, 1), 80, Instant.parse("2026-12-01T12:00:00Z"), 1440, 1440),
+                new DayRow(today, 120, Instant.parse("2026-12-07T15:30:00Z"), 720, 720),
+                // 토요일 52명, 서울 21:14
+                new DayRow(LocalDate.of(2026, 12, 5), 52, Instant.parse("2026-12-05T12:14:00Z"), 1440, 1440),
+                // 월요일 0명 (시각 없음) 도 기록
+                new DayRow(LocalDate.of(2026, 12, 7), 0, null, 1440, 0));
+        WeekdayPeaks wd = ServerStats.weekdayPeaks(rows, today.minusDays(27), today, SEOUL, "최근 4주");
+
+        assertThat(wd.label()).isEqualTo("최근 4주");
+        assertThat(wd.rows()).extracting(WeekdayPeak::day).containsExactly("월", "화", "수", "목", "금", "토", "일");
+        WeekdayPeak tue = wd.rows().get(1);
+        assertThat(tue.players()).isEqualTo(120);
+        assertThat(tue.date()).isEqualTo(today);
+        assertThat(tue.when()).isEqualTo("12월 8일 (화) 00:30");
+        assertThat(tue.bar()).isEqualTo("wd-bar-20");
+        assertThat(tue.top()).isTrue();
+
+        WeekdayPeak sat = wd.rows().get(5);
+        assertThat(sat.when()).isEqualTo("12월 5일 (토) 21:14");
+        assertThat(sat.bar()).isEqualTo("wd-bar-9");     // 52 / 120 = 43% → 9단계
+        assertThat(sat.top()).isFalse();
+
+        WeekdayPeak mon = wd.rows().get(0);
+        assertThat(mon.players()).isZero();
+        assertThat(mon.when()).isEqualTo("12월 7일 (월)");
+        assertThat(mon.bar()).isEqualTo("wd-bar-0");
+
+        // 기록 없는 요일
+        WeekdayPeak wed = wd.rows().get(2);
+        assertThat(wed.players()).isNull();
+        assertThat(wed.when()).isNull();
+        assertThat(wed.bar()).isEqualTo("wd-bar-0");
+        assertThat(wed.top()).isFalse();
+        assertThat(wd.empty()).isFalse();
+    }
+
+    @Test
+    void weekdayPeaksTieKeepsEarlierDateAndHighlightsAllTopDays() {
+        LocalDate today = LocalDate.of(2026, 12, 8);
+        List<DayRow> rows = List.of(
+                new DayRow(LocalDate.of(2026, 12, 8), 50, Instant.parse("2026-12-08T01:00:00Z"), 720, 720),
+                new DayRow(LocalDate.of(2026, 12, 1), 50, Instant.parse("2026-12-01T11:00:00Z"), 1440, 1440),
+                new DayRow(LocalDate.of(2026, 12, 6), 50, Instant.parse("2026-12-06T02:00:00Z"), 1440, 1440));
+        WeekdayPeaks wd = ServerStats.weekdayPeaks(rows, today.minusDays(27), today, SEOUL, "최근 4주");
+        assertThat(wd.rows().get(1).when()).isEqualTo("12월 1일 (화) 20:00"); // 같은 값이면 먼저 세운 기록
+        assertThat(wd.rows()).filteredOn(WeekdayPeak::top).extracting(WeekdayPeak::day).containsExactly("화", "일");
+    }
+
+    @Test
+    void weekdayPeaksOnlyUseDaysInWindow() {
+        LocalDate today = LocalDate.of(2026, 12, 8);
+        List<DayRow> rows = List.of(
+                new DayRow(LocalDate.of(2026, 12, 1), 300, Instant.parse("2026-12-01T12:00:00Z"), 1440, 1440), // 8일 전
+                new DayRow(LocalDate.of(2026, 12, 2), 10, Instant.parse("2026-12-02T12:00:00Z"), 1440, 1440),  // 7일 창 첫날
+                new DayRow(LocalDate.of(2026, 12, 3), 99, null, 0, 0),                                       // 확인 없음
+                new DayRow(LocalDate.of(2026, 12, 9), 500, Instant.parse("2026-12-09T12:00:00Z"), 10, 10));  // 미래
+        WeekdayPeaks wd = ServerStats.weekdayPeaks(rows, today.minusDays(6), today, SEOUL, "최근 7일");
+        assertThat(wd.rows().get(1).players()).isNull();         // 화요일: 12-01 은 창 밖, 12-08 은 기록 없음
+        assertThat(wd.rows().get(2).players()).isEqualTo(10);   // 수요일 12-02
+        assertThat(wd.rows().get(2).top()).isTrue();
+        assertThat(wd.rows().get(3).players()).isNull();
+        assertThat(ServerStats.weekdayPeaks(List.of(), today.minusDays(6), today, SEOUL, "최근 7일").empty()).isTrue();
+    }
+
+    @Test
+    void weekdayBarStepsAreQuantizedAndNonZeroForAnyPlayers() {
+        assertThat(ServerStats.barStep(0, 100)).isZero();
+        assertThat(ServerStats.barStep(1, 1000)).isEqualTo(1);
+        assertThat(ServerStats.barStep(50, 100)).isEqualTo(10);
+        assertThat(ServerStats.barStep(100, 100)).isEqualTo(20);
+        assertThat(ServerStats.barStep(0, 0)).isZero();
+    }
+
     // ---------------------------------------------------------------- 일별 기록
 
     @Test
@@ -272,6 +354,6 @@ class ServerStatsTest {
                 checked, online, online ? 1 : null, 10, 1,
                 "Paper", 769, "", false, false,
                 checked ? NOW : null, lastOnline, null, null, null,
-                null, null, 0, false);
+                null, null, 0, false, null);
     }
 }

@@ -46,6 +46,7 @@ body, h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6, .btn,
     --bad: #d9480f;
     --ok-soft: #e3f4ea; --ok-text: #157a40;
     --bad-soft: #fbe9e3; --bad-text: #b23a0b;
+    --accent-text: #1a5fb0; /* 강조 바탕 위 글자 (유료 표시) */
     --bs-body-color: var(--text);
     --radius: 16px;
     --shadow: 0 1px 2px rgba(16, 24, 40, .06);
@@ -181,6 +182,9 @@ ul.form-notes { padding-left: 1.2rem; }
 .copy-address:hover { text-decoration: underline; }
 .copy-address.copied::after { content: " (복사됨)"; color: var(--ok-text); }
 
+/* 목록의 유료 서버: 줄 바탕을 살짝 칠하고 왼쪽에 강조선. 순서는 바꾸지 않는다 (뜻은 "유료" 글자로도 알 수 있음) */
+.chip-premium { background: var(--accent-soft); color: var(--accent-text); font-weight: 700; }
+
 /* ---------------------------------------------------------------- 좁은 화면 */
 @media (max-width: 1199.98px) {
     .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -214,19 +218,37 @@ ul.form-notes { padding-left: 1.2rem; }
     .tile-head { font-size: .82rem; }
 }
 
-/* 마인크래프트 서버 목록처럼 어두운 바탕에 MOTD 를 표시 (흰 글씨, 밝은 색 코드도 잘 보이게) */
+/* MOTD: 게임 서버 목록처럼 어두운 바탕에 왼쪽 정렬, 최대 두 줄 (흰 글씨, 밝은 색 코드도 잘 보이게).
+   줄은 MotdHtml 이 게임과 같은 자리(271칸, 게임 화면 픽셀)에서 나눠 둔다. 여기서는 줄을 다시 바꾸지 않고
+   글자 크기만 상자 너비에 맞춘다: 1em = 12칸 (영문 반각 6칸) 이므로 글자 크기 = 상자 너비 × 12 / 271.
+   공백은 게임처럼 4칸 (가운데 맞추려고 앞에 넣은 공백 위치가 맞게), 넓은 글자는 .mc-w 로 9칸,
+   영문보다 넓게 그려지는 줄은 motd-fit-1~4 로 더 줄인다 */
 .motd {
+    container-type: inline-size;
     background: #1e1e1e;
-    color: #aaaaaa;
     border-radius: 10px;
-    padding: .6rem .9rem;
-    font-size: 1.05rem;
-    line-height: 1.4;
-    white-space: pre-wrap;
-    word-break: break-word;
-    text-align: center;
+    padding: .6rem .8rem;
+    overflow: hidden;
 }
 .motd:empty { display: none; }
+.motd-text {
+    --motd-w: 271;
+    display: block;
+    color: #aaaaaa;
+    font-family: var(--mcsi-font);
+    font-size: min(1.125rem, 100cqi * 12 / var(--motd-w));
+    line-height: 1.45;
+    white-space: pre;
+    text-align: left;
+    word-spacing: -.1667em;
+}
+.motd-fit-1 { --motd-w: 300; }
+.motd-fit-2 { --motd-w: 340; }
+.motd-fit-3 { --motd-w: 390; }
+.motd-fit-4 { --motd-w: 450; }
+/* 한글·한자 같은 넓은 글자 (MotdHtml.markWide): 게임처럼 영문의 1.5배 너비가 되게 75% 로 (나눔고딕코딩은 2배).
+   글꼴 size-adjust 는 Safari 16 이하가 무시해 넘친 끝이 잘리므로 글자 크기로 줄인다 */
+.mc-w { font-size: .75em; }
 .mc-l { font-weight: 700; }
 .mc-o { font-style: italic; }
 .mc-n { text-decoration: underline; }
@@ -272,6 +294,44 @@ ul.form-notes { padding-left: 1.2rem; }
 .heat-legend .heat-cell { width: 14px; height: 14px; display: inline-block; }
 .heat-legend-num { font-variant-numeric: tabular-nums; color: var(--text); }
 
+/* 요일별 하루 최고 접속자. 막대 길이는 5% 단위 클래스 (CSP 때문에 style 속성을 쓰지 않음) */
+.sub-note { color: var(--muted); font-size: .8rem; margin: 0 0 10px; }
+.wd-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.wd-row { display: grid; grid-template-columns: 1.4rem minmax(0, 1fr) auto 8.6rem; align-items: center; gap: 8px; font-size: .85rem; }
+.wd-day { color: var(--muted); }
+.wd-track { height: 10px; background: var(--track); border-radius: 5px; overflow: hidden; }
+.wd-bar { display: block; height: 100%; border-radius: 5px; background: color-mix(in srgb, var(--accent) 45%, var(--panel)); }
+.wd-top .wd-bar { background: var(--accent); }
+.wd-top .wd-day, .wd-top .wd-num { color: var(--text); font-weight: 700; }
+.wd-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wd-when { color: var(--muted); font-size: .78rem; white-space: nowrap; }
+.wd-none { grid-column: span 2; color: var(--muted); font-size: .78rem; text-align: right; }
+.wd-bar-0 { width: 0%; }
+.wd-bar-1 { width: 5%; }
+.wd-bar-2 { width: 10%; }
+.wd-bar-3 { width: 15%; }
+.wd-bar-4 { width: 20%; }
+.wd-bar-5 { width: 25%; }
+.wd-bar-6 { width: 30%; }
+.wd-bar-7 { width: 35%; }
+.wd-bar-8 { width: 40%; }
+.wd-bar-9 { width: 45%; }
+.wd-bar-10 { width: 50%; }
+.wd-bar-11 { width: 55%; }
+.wd-bar-12 { width: 60%; }
+.wd-bar-13 { width: 65%; }
+.wd-bar-14 { width: 70%; }
+.wd-bar-15 { width: 75%; }
+.wd-bar-16 { width: 80%; }
+.wd-bar-17 { width: 85%; }
+.wd-bar-18 { width: 90%; }
+.wd-bar-19 { width: 95%; }
+.wd-bar-20 { width: 100%; }
+@media (max-width: 575.98px) {
+    .wd-row { grid-template-columns: 1.2rem minmax(0, 1fr) auto auto; gap: 6px; }
+    .wd-when { font-size: .72rem; }
+}
+
 /* 일별 가동률 칸. 상태 색은 글자 범례와 칸마다 마우스 설명이 함께 있다 (색만으로 뜻을 전하지 않게) */
 .sub-head { font-size: .85rem; font-weight: 400; color: var(--muted); margin: 16px 0 8px; }
 .uptime-strip { display: flex; gap: 2px; }
@@ -297,6 +357,15 @@ ul.form-notes { padding-left: 1.2rem; }
     .heat-hour { font-size: .62rem; }
 }
 
+/* 유료 분석. 좋아짐/나빠짐은 글자(+, -, 상승, 하락)로도 알 수 있고 색은 덧붙임 */
+.group-head { display: flex; align-items: center; gap: 8px; margin: 8px 0 12px; }
+.group-head h2 { font-size: 1.25rem; font-weight: 700; margin: 0; }
+.effect-line { font-size: .9rem; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.chg { white-space: nowrap; color: var(--muted); }
+.chg-good { color: var(--ok-text); }
+.chg-bad { color: var(--bad-text); }
+.report-table th:not(:first-child), .report-table td:not(:first-child) { text-align: right; }
+
 /* 로그인 */
 .login-page { max-width: 30rem; }
 .login-buttons { display: grid; gap: .75rem; margin: 1.5rem 0; }
@@ -305,6 +374,11 @@ ul.form-notes { padding-left: 1.2rem; }
 
 /* 유료 안내 */
 .plan-table th:not(:first-child), .plan-table td:not(:first-child) { text-align: center; white-space: nowrap; width: 22%; }
+/* 휴대폰: 값 칸이 한 줄로 길어지면 패널 밖으로 밀려 화면이 옆으로 움직이므로 줄을 바꾼다 */
+@media (max-width: 767.98px) {
+    .plan-table th:not(:first-child), .plan-table td:not(:first-child) { white-space: normal; width: auto; word-break: keep-all; }
+}
+.plan-list { padding-left: 1.2rem; line-height: 1.8; margin-bottom: 10px; }
 
 /* 순위 */
 .rank-address { color: var(--muted); font-size: .78rem; margin-top: 2px; }
@@ -313,3 +387,32 @@ ul.form-notes { padding-left: 1.2rem; }
     color: var(--muted); text-decoration: none; background: var(--soft); }
 .pager a:hover { color: var(--text); }
 .pager a.active { background: var(--active-bg); color: var(--active-fg); }
+
+/* 서버 소개 (인증된 주인이 쓴 글·링크·배너) */
+.server-banner { display: block; width: 100%; height: auto; max-height: 240px; object-fit: contain;
+    border-radius: 10px; background: var(--soft); margin-bottom: 14px; }
+.intro-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.intro-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.intro-host { color: var(--muted); font-size: .78rem; margin-left: 4px; }
+.owner-link { margin-left: 6px; font-size: .85rem; color: var(--muted); }
+.owner-link:hover { color: var(--text); }
+
+/* 서버 주인 인증·소개 관리 */
+.steps { padding-left: 1.2rem; line-height: 1.8; }
+.verify-code { display: flex; align-items: center; gap: 12px; margin: 14px 0 8px; }
+.verify-code code { font-size: 1.4rem; padding: 6px 14px; border-radius: 8px; background: var(--soft); color: var(--text);
+    user-select: all; }
+.link-row { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 8px; margin-bottom: 8px; }
+
+/* 홍보 배너 (서버 화면) */
+.promo-img { display: block; max-width: 100%; height: auto; margin-bottom: 14px; }
+.snippet { margin-top: 10px; }
+.snippet-label { display: block; color: var(--muted); font-size: .8rem; margin-bottom: 4px; }
+.snippet-row { display: flex; gap: 8px; align-items: flex-start; }
+.snippet-code { font-size: .78rem; resize: vertical; min-width: 0; }
+/* iOS Safari 는 16px 보다 작은 입력 칸을 누르면 화면을 확대하므로 휴대폰에서는 16px */
+@media (max-width: 767.98px) {
+    .snippet-code { font-size: 16px; }
+}
+.copy-btn { flex: none; }
+.copy-btn.copied::after { content: "됨"; }

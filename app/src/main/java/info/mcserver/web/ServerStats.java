@@ -19,7 +19,7 @@ import info.mcserver.web.SiteQueries.HourRow;
 import info.mcserver.web.SiteQueries.Outage;
 
 /**
- * 서버 상세 화면의 추가 통계 (요약 숫자, 요일·시간대 히트맵, 일별 기록, 응답 속도, 장애 기록).
+ * 서버 상세 화면의 추가 통계 (요약 숫자, 요일별 최고·시간대 히트맵, 일별 기록, 응답 속도, 장애 기록).
  * 수집 회차마다 SiteCache 가 서버별로 한 번 만든다. 화면의 각 칸은 서로 독립이라 필요 없는 건 따로 뺄 수 있다.
  * 아래 static 함수들은 DB 없이 계산만 한다 (테스트하기 쉽게).
  *
@@ -28,16 +28,19 @@ import info.mcserver.web.SiteQueries.Outage;
  * @param streak     연속 가동 / 오프라인 지속 시간
  * @param week       최근 7일 장애 수와 총 중단 시간
  * @param rank       실시간 접속자 순위
- * @param heatmap    요일·시간대별 평균 접속자
+ * @param weekdays   요일별 하루 최고 접속자와 그 시각
+ * @param heatmap    요일·시간대별 평균 접속자. 유료 서버만, 무료 서버는 null (계산하지 않음)
  * @param daily      일별 최고 접속자·가동률 (기간별)
  * @param pingJson   최근 7일 시간별 평균 응답 속도 그래프. 기록 없으면 null
  * @param outages    최근 outageDays 일 장애 목록 (최근 순, 최대 10개)
  */
 public record ServerStats(Double avgPlayers, BusyHour busyHour, Streak streak, Downtime week, Rank rank,
-                          Heatmap heatmap, List<DailyRange> daily, String pingJson,
+                          WeekdayPeaks weekdays, Heatmap heatmap, List<DailyRange> daily, String pingJson,
                           List<OutageEntry> outages, int outageDays) {
 
     static final int HEAT_LEVELS = 5;
+    /** 요일별 막대 길이 단계 (5% 단위, wd-bar-0 ~ wd-bar-20) */
+    static final int BAR_STEPS = 20;
     static final int OUTAGE_LIMIT = 10;
     private static final String[] DAY_NAMES = {"월", "화", "수", "목", "금", "토", "일"};
     private static final DateTimeFormatter DAY_LABEL = DateTimeFormatter.ofPattern("M월 d일");
@@ -87,6 +90,28 @@ public record ServerStats(Double avgPlayers, BusyHour busyHour, Streak streak, D
     }
 
     public record HeatRow(String day, List<HeatCell> cells) {
+    }
+
+    /**
+     * @param label "최근 7일" / "최근 4주"
+     * @param rows  월~일 7줄
+     */
+    public record WeekdayPeaks(String label, List<WeekdayPeak> rows) {
+
+        public boolean empty() {
+            return rows.stream().allMatch(r -> r.players() == null);
+        }
+    }
+
+    /**
+     * @param day     "월" ~ "일"
+     * @param players 그 요일 날짜들의 하루 최고 접속자 중 가장 큰 값, 기록 없으면 null
+     * @param date    그 기록의 날짜 (서울), 기록 없으면 null
+     * @param when    "12월 9일 (화) 21:14". 0명이라 시각이 없으면 날짜만, 기록 없으면 null
+     * @param bar     막대 길이 wd-bar-0 ~ wd-bar-20 (가장 많은 요일 대비, 5% 단위)
+     * @param top     가장 많은 요일 (같으면 모두, 0명뿐이면 없음)
+     */
+    public record WeekdayPeak(String day, Integer players, LocalDate date, String when, String bar, boolean top) {
     }
 
     /** @param css heat-none (기록 없음) 또는 heat-1 ~ heat-5 */
@@ -216,6 +241,53 @@ public record ServerStats(Double avgPlayers, BusyHour busyHour, Streak streak, D
                 : label + " 요일·시간대별 평균 접속자. 가장 붐비는 때는 " + DAY_NAMES[bestDay] + "요일 " + bestHour
                         + "시 (평균 " + Fmt.avgText(max) + "명), 가장 한산한 시간대 평균은 " + Fmt.avgText(min) + "명입니다.";
         return new Heatmap(label, List.copyOf(rows), min, max, summary);
+    }
+
+    /**
+     * 요일(월~일)별 하루 최고 접속자의 최댓값과 그 날짜·시각. from~today (서울 날짜) 일별 기록에서 고른다.
+     * 요일은 stat_date(서울 날짜) 기준, 시각은 peak_at 을 서울 시각으로. 같은 값이면 먼저 세운 기록.
+     */
+    static WeekdayPeaks weekdayPeaks(List<DayRow> rows, LocalDate from, LocalDate today, ZoneId zone, String label) {
+        DayRow[] best = new DayRow[7];
+        for (DayRow r : rows) {
+            if (r.date().isBefore(from) || r.date().isAfter(today) || r.checks() <= 0) {
+                continue;
+            }
+            int d = r.date().getDayOfWeek().getValue() - 1;
+            DayRow b = best[d];
+            if (b == null || r.peakPlayers() > b.peakPlayers()
+                    || (r.peakPlayers() == b.peakPlayers() && r.date().isBefore(b.date()))) {
+                best[d] = r;
+            }
+        }
+        int max = 0;
+        for (DayRow b : best) {
+            if (b != null) {
+                max = Math.max(max, b.peakPlayers());
+            }
+        }
+        DateTimeFormatter hhmm = DateTimeFormatter.ofPattern("HH:mm").withZone(zone);
+        List<WeekdayPeak> out = new ArrayList<>(7);
+        for (int d = 0; d < 7; d++) {
+            DayRow b = best[d];
+            if (b == null) {
+                out.add(new WeekdayPeak(DAY_NAMES[d], null, null, null, "wd-bar-0", false));
+                continue;
+            }
+            String when = DAY_LABEL.format(b.date()) + " (" + DAY_NAMES[d] + ")"
+                    + (b.peakAt() == null ? "" : " " + hhmm.format(b.peakAt()));
+            out.add(new WeekdayPeak(DAY_NAMES[d], b.peakPlayers(), b.date(), when,
+                    "wd-bar-" + barStep(b.peakPlayers(), max), max > 0 && b.peakPlayers() == max));
+        }
+        return new WeekdayPeaks(label, List.copyOf(out));
+    }
+
+    /** 막대 길이 단계 0~20. 1명이라도 있으면 최소 1단계 (0명과 구분) */
+    static int barStep(int value, int max) {
+        if (value <= 0 || max <= 0) {
+            return 0;
+        }
+        return Math.clamp(Math.round(value * (float) BAR_STEPS / max), 1, BAR_STEPS);
     }
 
     /**
