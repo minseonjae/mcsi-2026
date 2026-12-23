@@ -56,7 +56,7 @@
             <h2 class="h5" th:text="|서버 (${servers.size()})|">서버</h2>
             <div class="table-responsive">
                 <table class="table table-sm align-middle">
-                    <thead><tr><th>#</th><th>이름</th><th>주소</th><th>상태</th><th>등록</th><th>유료 (이 날까지)</th><th>주인</th><th class="text-end">관리</th></tr></thead>
+                    <thead><tr><th>#</th><th>이름</th><th>주소</th><th>상태</th><th>등록</th><th>주인</th><th class="text-end">관리</th></tr></thead>
                     <tbody>
                     <tr th:each="s : ${servers}" th:classappend="${s.deleted} ? 'table-secondary'">
                         <td th:text="${s.id}">1</td>
@@ -69,15 +69,6 @@
                         <td class="small" th:text="${s.address}">주소</td>
                         <td class="small" th:text="${s.online ? '온라인 ' + s.players + '명' : '오프라인'}">상태</td>
                         <td class="small text-muted text-nowrap" th:text="${@fmt.time(s.createdAt)}">시각</td>
-                        <td class="text-nowrap">
-                            <form th:unless="${s.deleted}" th:action="@{/admin/servers/{id}/premium(id=${s.id})}" method="post"
-                                  class="d-flex gap-1">
-                                <input type="date" name="until" class="form-control form-control-sm" th:value="${s.premiumUntil}"
-                                       th:min="${today}" aria-label="유료 끝나는 날 (비우면 해제)">
-                                <button class="btn btn-sm btn-outline-primary">저장</button>
-                            </form>
-                            <span th:if="${s.deleted}" class="small text-muted" th:text="${s.premiumUntil}"></span>
-                        </td>
                         <td class="text-nowrap small">
                             <th:block th:if="${s.ownerId != null}">
                                 <span th:text="|회원 #${s.ownerId}|" th:title="|${@fmt.time(s.ownerVerifiedAt)} 인증|">회원</span>
@@ -113,8 +104,7 @@
                     </tbody>
                 </table>
             </div>
-            <p class="text-muted small mb-0">유료: 고른 날짜 끝(한국 시각)까지 유료입니다. 날짜를 비우고 저장하면 해제됩니다.
-                완전 삭제는 확인에 체크해야 지워집니다. 주인을 해제하면 그 주인이 쓴 소개·링크·배너도 지워집니다.</p>
+            <p class="text-muted small mb-0">완전 삭제는 확인에 체크해야 지워집니다. 주인을 해제하면 그 주인이 쓴 소개·링크·배너도 지워집니다.</p>
         </div>
     </section>
 </main>

@@ -33,7 +33,6 @@ chmod 600 .env
 | `MCSI_ADD_REQUIREKOREANVISITOR` | 선택 (기본 `true`) | 운영에서는 두지 않습니다. Cloudflare 없이 로컬에서 볼 때만 `false`. |
 | `GOOGLE_CLIENT_ID` | 회원 기능용 | 둘 중 하나라도 비면 로그인 화면에 "준비 중"이 나옵니다. 서버 주인 인증, 소개글, 알림도 함께 못 씁니다. |
 | `GOOGLE_CLIENT_SECRET` | 회원 기능용 | 위와 같습니다. |
-| `PREMIUM_PRICE` | 선택 | 비우면 유료 안내 화면에 "가격 미정"이 나옵니다. |
 | `MCSI_ALERT_KEY` | 알림용 | 비우면 디스코드 알림이 "준비 중"이 됩니다. 32바이트 base64 가 아니면 **앱이 시작하지 않습니다.** |
 | `ADMIN_USERNAME` | 선택 (기본 `admin`) | |
 | `ADMIN_PASSWORD` | 관리자용 | 비어 있거나 12자보다 짧으면 관리자 로그인이 막힙니다 (로그에 경고). |
@@ -254,7 +253,7 @@ docker compose logs --tail 200 mariadb
 | 로그인 화면이 "준비 중" | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` 를 넣습니다. Google 콘솔의 콜백 주소도 확인합니다. |
 | 재시작 뒤 모두 로그아웃됨 | 세션을 메모리에만 두기 때문입니다. 정상입니다. |
 | 디스코드 알림이 "멈춤" | 이유가 `GONE` 이면 웹후크가 지워진 것이고, `KEY` 면 `MCSI_ALERT_KEY` 가 바뀐 것입니다. 주인이 주소를 다시 저장하면 다시 켜집니다. |
-| 배너 업로드가 실패함 | 앞단 프록시의 요청 크기 제한을 3MB 이상으로 늘립니다. 배너는 유료 서버만, PNG·JPEG·GIF 만 됩니다. |
+| 배너 업로드가 실패함 | 앞단 프록시의 요청 크기 제한을 3MB 이상으로 늘립니다. PNG·JPEG·GIF 만 됩니다. |
 | 화면 스크립트·그래프가 안 나옴 | Cloudflare 의 Rocket Loader 같은 기능이 CSP 에 막혔을 수 있습니다. 끄거나 CSP 를 고칩니다. |
 | 새 마인크래프트 버전이 "프로토콜 N" 으로 보임 | `web/ProtocolVersions` 에 새 프로토콜 번호와 버전 이름을 한 줄 더합니다. |
 | 화면에 "수집 지연" | 마지막 수집이 3분 넘게 지났습니다. 앱 로그와 DB 상태를 확인합니다. |

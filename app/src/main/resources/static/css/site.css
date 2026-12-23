@@ -32,7 +32,7 @@ body, h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6, .btn,
     --icon: #4b5563;
     --accent: #257de0;      /* 막대, 그래프 첫 번째 선 */
     --link: #1f6fcc;        /* 글 속 링크 (흰 바탕 대비 4.5:1 이상) */
-    --accent-soft: rgba(37, 125, 224, .10); /* 그래프 면, 강조 바탕 */
+    --accent-soft: rgba(37, 125, 224, .10); /* 그래프 면 */
     --accent-2: #e2621f;    /* 그래프 두 번째 선 */
     --active-bg: #111827;   /* 고른 메뉴·탭 */
     --active-fg: #ffffff;
@@ -46,7 +46,6 @@ body, h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6, .btn,
     --bad: #d9480f;
     --ok-soft: #e3f4ea; --ok-text: #157a40;
     --bad-soft: #fbe9e3; --bad-text: #b23a0b;
-    --accent-text: #1a5fb0; /* 강조 바탕 위 글자 (유료 표시) */
     --bs-body-color: var(--text);
     --radius: 16px;
     --shadow: 0 1px 2px rgba(16, 24, 40, .06);
@@ -70,7 +69,6 @@ a { color: var(--link); }
 .side-item span { display: none; }
 .side-item:hover { background: var(--hover); color: var(--text); }
 .side-item.active { background: var(--active-bg); color: var(--active-fg); }
-.side-bottom { margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
 
 .main { min-width: 0; display: flex; flex-direction: column; }
 .topbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 22px; }
@@ -182,9 +180,6 @@ ul.form-notes { padding-left: 1.2rem; }
 .copy-address:hover { text-decoration: underline; }
 .copy-address.copied::after { content: " (복사됨)"; color: var(--ok-text); }
 
-/* 목록의 유료 서버: 줄 바탕을 살짝 칠하고 왼쪽에 강조선. 순서는 바꾸지 않는다 (뜻은 "유료" 글자로도 알 수 있음) */
-.chip-premium { background: var(--accent-soft); color: var(--accent-text); font-weight: 700; }
-
 /* ---------------------------------------------------------------- 좁은 화면 */
 @media (max-width: 1199.98px) {
     .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -199,7 +194,6 @@ ul.form-notes { padding-left: 1.2rem; }
         justify-content: space-around; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border-radius: 16px 16px 0 0;
         box-shadow: none; border-width: 1px 0 0; }
     .side-logo { display: none; }
-    .side-bottom { margin-top: 0; flex-direction: row; display: contents; }
     .side-item { width: auto; height: 52px; flex: 1; gap: 2px; padding: 4px 0; grid-template-rows: 22px auto; }
     .side-item span { display: block; font-size: .7rem; }
     .side-item.active { background: transparent; color: var(--link); }
@@ -260,11 +254,9 @@ ul.form-notes { padding-left: 1.2rem; }
 .mb-section { margin-bottom: 20px; }
 .panel-head h2 .panel-note { font-weight: 400; margin-left: 6px; }
 .panel-foot { margin: 10px 0 0; text-align: right; font-size: .82rem; color: var(--muted); }
-.panel-foot a { color: var(--muted); }
 .seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--soft); border-radius: 10px; }
 .seg button { border: 0; background: transparent; padding: 5px 12px; border-radius: 8px; font-size: .85rem; color: var(--muted); }
 .seg button.active { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
-.seg button:disabled { opacity: .55; cursor: not-allowed; }
 .history { list-style: none; padding: 0; margin: 0; }
 .history li { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .history li:first-child { padding-top: 0; }
@@ -357,28 +349,19 @@ ul.form-notes { padding-left: 1.2rem; }
     .heat-hour { font-size: .62rem; }
 }
 
-/* 유료 분석. 좋아짐/나빠짐은 글자(+, -, 상승, 하락)로도 알 수 있고 색은 덧붙임 */
-.group-head { display: flex; align-items: center; gap: 8px; margin: 8px 0 12px; }
-.group-head h2 { font-size: 1.25rem; font-weight: 700; margin: 0; }
+/* 성적표, 업데이트 효과. 좋아짐/나빠짐은 글자(+, -, 상승, 하락)로도 알 수 있고 색은 덧붙임 */
 .effect-line { font-size: .9rem; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .chg { white-space: nowrap; color: var(--muted); }
 .chg-good { color: var(--ok-text); }
 .chg-bad { color: var(--bad-text); }
-.report-table th:not(:first-child), .report-table td:not(:first-child) { text-align: right; }
+/* 주간·월간 표를 위아래로 놓으므로 칸 너비를 정해 줄을 맞춘다 */
+.report-table th:not(:first-child), .report-table td:not(:first-child) { text-align: right; width: 22%; }
 
 /* 로그인 */
 .login-page { max-width: 30rem; }
 .login-buttons { display: grid; gap: .75rem; margin: 1.5rem 0; }
 .login-google { background: #fff; color: #1f1f1f; border: 1px solid #747775; }
 .login-google:hover { background: #f2f2f2; color: #1f1f1f; }
-
-/* 유료 안내 */
-.plan-table th:not(:first-child), .plan-table td:not(:first-child) { text-align: center; white-space: nowrap; width: 22%; }
-/* 휴대폰: 값 칸이 한 줄로 길어지면 패널 밖으로 밀려 화면이 옆으로 움직이므로 줄을 바꾼다 */
-@media (max-width: 767.98px) {
-    .plan-table th:not(:first-child), .plan-table td:not(:first-child) { white-space: normal; width: auto; word-break: keep-all; }
-}
-.plan-list { padding-left: 1.2rem; line-height: 1.8; margin-bottom: 10px; }
 
 /* 순위 */
 .rank-address { color: var(--muted); font-size: .78rem; margin-top: 2px; }
@@ -397,7 +380,7 @@ ul.form-notes { padding-left: 1.2rem; }
 .owner-link { margin-left: 6px; font-size: .85rem; color: var(--muted); }
 .owner-link:hover { color: var(--text); }
 
-/* 서버 주인 인증·소개 관리 */
+/* 서버 주인 인증·서버 관리 */
 .steps { padding-left: 1.2rem; line-height: 1.8; }
 .verify-code { display: flex; align-items: center; gap: 12px; margin: 14px 0 8px; }
 .verify-code code { font-size: 1.4rem; padding: 6px 14px; border-radius: 8px; background: var(--soft); color: var(--text);

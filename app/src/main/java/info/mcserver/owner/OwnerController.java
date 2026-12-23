@@ -21,10 +21,13 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import info.mcserver.alert.AlertService;
 import info.mcserver.member.Member;
 import info.mcserver.member.MemberService;
+import info.mcserver.web.ReportCard;
+import info.mcserver.web.SiteCache;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * 서버 주인 인증(/me/servers/{id}/verify)과 서버 소개 관리(/me/servers/{id}). 회원 로그인이 필요하다 (SecurityConfig).
+ * 서버 주인 인증(/me/servers/{id}/verify)과 서버 관리(/me/servers/{id}: 성적표, 소개, 배너, 알림).
+ * 회원 로그인이 필요하다 (SecurityConfig).
  * 주인이 아니면 관리 화면과 저장 요청 모두 404.
  */
 @Controller
@@ -36,11 +39,13 @@ public class OwnerController {
     private final OwnerService owners;
     private final MemberService members;
     private final AlertService alerts;
+    private final SiteCache cache;
 
-    public OwnerController(OwnerService owners, MemberService members, AlertService alerts) {
+    public OwnerController(OwnerService owners, MemberService members, AlertService alerts, SiteCache cache) {
         this.owners = owners;
         this.members = members;
         this.alerts = alerts;
+        this.cache = cache;
     }
 
     /** 인증 코드와 입력 내용이 담긴 화면이라 저장하지 않게 */
@@ -78,11 +83,11 @@ public class OwnerController {
             ra.addFlashAttribute("error", e.getMessage());
             return "redirect:/me/servers/" + id + "/verify";
         }
-        ra.addFlashAttribute("message", "인증되었습니다. 이제 서버 소개를 쓸 수 있습니다. MOTD의 코드는 지워도 됩니다.");
+        ra.addFlashAttribute("message", "인증되었습니다. 이제 이 화면에서 서버를 관리할 수 있습니다. MOTD의 코드는 지워도 됩니다.");
         return "redirect:/me/servers/" + id;
     }
 
-    // ---------------------------------------------------------------- 소개 관리
+    // ---------------------------------------------------------------- 서버 관리
 
     @GetMapping
     String settings(@PathVariable long id, @AuthenticationPrincipal Member member, Model model) {
@@ -187,6 +192,7 @@ public class OwnerController {
     private void fill(Model model, OwnerService.Target server, OwnerService.Intro intro, String text,
                       List<LinkRow> links) {
         model.addAttribute("target", server);
+        model.addAttribute("reports", reports(server));
         model.addAttribute("intro", intro);
         model.addAttribute("introText", text);
         model.addAttribute("introMax", ProfileInput.INTRO_MAX);
@@ -194,6 +200,13 @@ public class OwnerController {
         model.addAttribute("linkKinds", LinkKind.values());
         model.addAttribute("bannerMaxBytes", BannerImage.MAX_BYTES);
         model.addAttribute("alerts", alerts.settings(server.id()));
+    }
+
+    /** 성적표. 방금 등록돼 화면 캐시에 아직 없는 서버는 비어 있다 */
+    private List<ReportCard> reports(OwnerService.Target server) {
+        var snap = cache.get();
+        var view = snap.find(server.name());
+        return view == null ? List.of() : cache.reports(snap, view);
     }
 
     private static List<LinkRow> rows(List<ServerLink> links) {

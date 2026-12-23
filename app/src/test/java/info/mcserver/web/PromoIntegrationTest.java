@@ -13,7 +13,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.time.LocalDateTime;
 
 import javax.imageio.ImageIO;
 
@@ -32,7 +31,7 @@ import info.mcserver.collector.CollectorService;
 import info.mcserver.ping.FakeMinecraftServer;
 import info.mcserver.ping.FakeMinecraftServer.Mode;
 
-/** 목록의 유료·인증 표시와 홍보 배너 이미지 (/banner/{이름}.png) */
+/** 목록의 인증 표시와 홍보 배너 이미지 (/banner/{이름}.png) */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "mcsi.collector.enabled=false",
         "mcsi.collector.timeout=PT0.3S"
@@ -91,30 +90,20 @@ class PromoIntegrationTest {
     // ---------------------------------------------------------------- 목록 표시
 
     @Test
-    void listsShowNoPremiumOrVerifiedMarks() throws Exception {
-        setPremium("작은서버");
+    void listsShowNoVerifiedMarks() throws Exception {
         jdbc.sql("INSERT INTO users (nickname, created_at, last_login_at) VALUES ('주인', NOW(), NOW())").update();
         long user = jdbc.sql("SELECT MAX(id) FROM users").query(Long.class).single();
         jdbc.sql("INSERT INTO server_owners (server_id, user_id, verified_at) VALUES (:s, :u, NOW())")
                 .param("s", id("풀잎")).param("u", user).update();
         cache.refresh();
 
-        // 목록(메인·순위·검색)에는 유료·인증 표시를 붙이지 않고, 순서도 접속자 순 그대로
+        // 목록(메인·순위·검색)에는 인증 표시를 붙이지 않고, 순서도 접속자 순 그대로
         String rank = get("/rank/players").body();
         assertThat(rank.indexOf("풀잎 서버")).isLessThan(rank.indexOf("작은서버"));
         for (String html : List.of(rank, get("/rank/peak/today").body(), get("/").body(),
-                get("/search?q=" + enc("서버")).body())) {
-            assertThat(html).doesNotContain("row-premium").doesNotContain("chip-premium").doesNotContain("chip-verified");
+                get("/search?q=" + enc("풀잎")).body())) {
+            assertThat(html).contains("풀잎 서버").doesNotContain("chip-verified").doesNotContain("인증된 주인");
         }
-    }
-
-    @Test
-    void serverPageShowsPremiumPeriodOnlyForPremium() throws Exception {
-        assertThat(get("/server/" + enc("작은서버")).body()).doesNotContain("유료 기간");
-        setPremium("작은서버");
-        // 2027-01-01 00:00 UTC = 서울 2027-01-01 09:00
-        assertThat(get("/server/" + enc("작은서버")).body())
-                .contains("<dt>유료 기간</dt><dd>2027년 1월 1일까지</dd>");
     }
 
     // ---------------------------------------------------------------- 배너 이미지
@@ -150,19 +139,15 @@ class PromoIntegrationTest {
     }
 
     @Test
-    void freeServersIgnoreStyleAndPremiumServersPickOne() throws Exception {
+    void everyServerPicksAStyle() throws Exception {
         String path = "/banner/" + enc("풀잎") + ".png";
         byte[] plain = image(path).body();
-        assertThat(image(path + "?style=dark").body()).isEqualTo(plain);
-        assertThat(image(path + "?style=accent").body()).isEqualTo(plain);
-
-        setPremium("풀잎");
-        byte[] premiumPlain = image(path).body();
         byte[] dark = image(path + "?style=dark").body();
-        assertThat(dark).isNotEqualTo(premiumPlain);
-        assertThat(image(path + "?style=light").body()).isNotEqualTo(premiumPlain).isNotEqualTo(dark);
-        assertThat(image(path + "?style=nope").body()).isEqualTo(premiumPlain); // 모르는 값은 기본
-        assertThat(image(path + "?style=dark").statusCode()).isEqualTo(200);
+        byte[] light = image(path + "?style=light").body();
+        assertThat(java.util.Set.of(java.util.Arrays.hashCode(plain), java.util.Arrays.hashCode(dark),
+                java.util.Arrays.hashCode(light), java.util.Arrays.hashCode(image(path + "?style=accent").body())))
+                .hasSize(4);
+        assertThat(image(path + "?style=nope").body()).isEqualTo(plain); // 모르는 값은 기본
     }
 
     @Test
@@ -171,15 +156,18 @@ class PromoIntegrationTest {
         int before = banners.renders.get();
         byte[] first = image(path).body();
         image(path);
-        image(path + "?style=dark"); // 무료 서버라 기본과 같은 칸
+        image(path + "?style=nope"); // 모르는 스타일은 기본과 같은 칸
         assertThat(banners.renders.get() - before).isEqualTo(1);
+        image(path + "?style=dark");
+        image(path + "?style=dark");
+        assertThat(banners.renders.get() - before).isEqualTo(2);
 
         // 다음 회차에는 새로 그린다 (접속자가 바뀌었을 수 있으므로)
         big.setStatusJson(status(150, WebIntegrationTest.PNG));
         clock.advance(Duration.ofMinutes(1));
         collector.collectOnce();
         byte[] next = image(path).body();
-        assertThat(banners.renders.get() - before).isEqualTo(2);
+        assertThat(banners.renders.get() - before).isEqualTo(3);
         assertThat(next).isNotEqualTo(first);
     }
 
@@ -204,12 +192,14 @@ class PromoIntegrationTest {
     // ---------------------------------------------------------------- 서버 화면의 홍보 배너 칸
 
     @Test
-    void freeServerPageShowsDefaultBannerAndCodes() throws Exception {
+    void serverPageOffersEveryBannerStyleWithCodes() throws Exception {
         String html = get("/server/" + enc("풀잎")).body();
-        assertThat(html).contains("홍보 배너").contains("data-range-panel=\"banner-default\"")
-                .doesNotContain("data-range-panel=\"banner-dark\"")
+        assertThat(html).contains("홍보 배너").contains("aria-label=\"배너 스타일\"")
+                .contains("data-range-panel=\"banner-default\"").contains("data-range-panel=\"banner-dark\"")
+                .contains("data-range-panel=\"banner-light\"").contains("data-range-panel=\"banner-accent\"")
                 .contains("src=\"/banner/%ED%92%80%EC%9E%8E.png\"")
-                .contains("유료 서버는 배너 스타일을 고를 수 있습니다");
+                .contains("src=\"/banner/%ED%92%80%EC%9E%8E.png?style=accent\"")
+                .contains("https://mc-server.info/banner/%ED%92%80%EC%9E%8E.png?style=dark");
         // 붙여넣기 코드는 글자로 보인다 (이스케이프됨)
         assertThat(html).contains("&lt;a href=&quot;https://mc-server.info/server/%ED%92%80%EC%9E%8E&quot;&gt;")
                 .contains("[url=https://mc-server.info/server/%ED%92%80%EC%9E%8E][img]https://mc-server.info/banner/%ED%92%80%EC%9E%8E.png[/img][/url]")
@@ -218,20 +208,7 @@ class PromoIntegrationTest {
     }
 
     @Test
-    void premiumServerPageOffersEveryStyle() throws Exception {
-        setPremium("풀잎");
-        String html = get("/server/" + enc("풀잎")).body();
-        assertThat(html).contains("aria-label=\"배너 스타일\"")
-                .contains("data-range-panel=\"banner-default\"").contains("data-range-panel=\"banner-dark\"")
-                .contains("data-range-panel=\"banner-light\"").contains("data-range-panel=\"banner-accent\"")
-                .contains("src=\"/banner/%ED%92%80%EC%9E%8E.png?style=accent\"")
-                .contains("https://mc-server.info/banner/%ED%92%80%EC%9E%8E.png?style=dark")
-                .doesNotContain("유료 서버는 배너 스타일을 고를 수 있습니다");
-    }
-
-    @Test
     void bannerPanelRendersForEveryKindOfServer() throws Exception {
-        setPremium("꺼진서버");
         for (String name : new String[] {"꺼진서버", "새서버", "밴서버", "작은서버"}) {
             var res = get("/server/" + enc(name));
             assertThat(res.statusCode()).as(name).isEqualTo(200);
@@ -239,22 +216,7 @@ class PromoIntegrationTest {
         }
     }
 
-    @Test
-    void premiumPageListsEverythingPremiumIncludes() throws Exception {
-        String html = get("/premium").body();
-        assertThat(html).contains("1년").contains("시간대별").contains("순위 추이, 업데이트 효과, 성적표")
-                .contains("배너 이미지").contains("디스코드 장애 알림").doesNotContain("\"유료\" 표시")
-                .contains("홍보 배너 스타일")
-                .contains("소개글·링크는 서버 주인 인증만 하면 무료");
-    }
-
     // ---------------------------------------------------------------- helpers
-
-    private void setPremium(String name) {
-        jdbc.sql("UPDATE servers SET premium_until = :t WHERE name = :n")
-                .param("t", LocalDateTime.of(2027, 1, 1, 0, 0)).param("n", name).update();
-        cache.refresh();
-    }
 
     private long id(String name) {
         return jdbc.sql("SELECT id FROM servers WHERE name = :n").param("n", name).query(Long.class).single();

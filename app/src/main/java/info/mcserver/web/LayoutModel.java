@@ -56,7 +56,7 @@ public class LayoutModel {
         if (path.equals("/") || path.startsWith("/server/")) {
             return "home";
         }
-        for (String s : new String[] {"rank", "add", "premium", "me", "login"}) {
+        for (String s : new String[] {"rank", "add", "me", "login"}) {
             if (path.equals("/" + s) || path.startsWith("/" + s + "/")) {
                 return s;
             }

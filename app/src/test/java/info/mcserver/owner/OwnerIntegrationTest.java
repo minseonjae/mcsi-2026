@@ -22,7 +22,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 
 import javax.imageio.ImageIO;
 
@@ -91,6 +90,7 @@ class OwnerIntegrationTest {
     void setUp() throws IOException {
         jdbc.sql("DELETE FROM servers").update();
         jdbc.sql("DELETE FROM users").update();
+        jdbc.sql("DELETE FROM global_snapshots").update();
         clock.set(NOON_KST);
         mc = new FakeMinecraftServer(Mode.MODERN, statusJson("§a풀잎 서버"));
         leaf = addServer("leaf", mc.port(), false);
@@ -139,15 +139,15 @@ class OwnerIntegrationTest {
                 .andExpect(redirectedUrl("/me/servers/" + leaf));
         mvc.perform(get("/me/servers/{id}", leaf).with(as(a)))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("leaf 소개 관리")));
+                .andExpect(content().string(containsString("leaf 관리</h1>")));
 
-        // 서버 화면: 인증 표시, 로그인 전에는 로그인으로, 주인에게는 소개 관리, 다른 회원에게는 인증 링크
+        // 서버 화면: 인증 표시, 로그인 전에는 로그인으로, 주인에게는 서버 관리, 다른 회원에게는 인증 링크
         mvc.perform(get("/server/leaf"))
                 .andExpect(content().string(containsString("인증된 주인")))
                 .andExpect(content().string(containsString("<a class=\"owner-link\" href=\"/login\">내 서버 인증</a>")))
                 .andExpect(content().string(not(containsString("서버 소개</h2>")))); // 쓴 내용이 없으면 패널 없음
         mvc.perform(get("/server/leaf").with(as(a)))
-                .andExpect(content().string(containsString("href=\"/me/servers/" + leaf + "\">소개 관리</a>")));
+                .andExpect(content().string(containsString("href=\"/me/servers/" + leaf + "\">서버 관리</a>")));
         mvc.perform(get("/server/leaf").with(as(b)))
                 .andExpect(content().string(containsString("href=\"/me/servers/" + leaf + "/verify\">내 서버 인증</a>")));
     }
@@ -233,7 +233,6 @@ class OwnerIntegrationTest {
     @Test
     void newVerificationReplacesTheOwnerAndClearsTheOldIntro() throws Exception {
         verify(a);
-        setPremium(leaf, true);
         saveProfile(a, "A가 쓴 소개", "discord", "https://discord.gg/a");
         mvc.perform(multipart("/me/servers/{id}/banner", leaf).file(banner(png(400, 100))).with(as(a)).with(csrf()))
                 .andExpect(flash().attribute("message", "배너를 올렸습니다."));
@@ -260,7 +259,6 @@ class OwnerIntegrationTest {
     void onlyTheOwnerCanManageTheServer() throws Exception {
         verify(a);
         saveProfile(a, "주인 글", "home", "https://example.com");
-        setPremium(leaf, true);
 
         mvc.perform(get("/me/servers/{id}", leaf).with(as(b))).andExpect(status().isNotFound());
         mvc.perform(post("/me/servers/{id}/profile", leaf).param("intro", "가로채기").with(as(b)).with(csrf()))
@@ -297,7 +295,6 @@ class OwnerIntegrationTest {
     void discordAlertsAreUnavailableWithoutAKey() throws Exception {
         // 이 테스트 설정에는 MCSI_ALERT_KEY 가 없다: 알림 칸은 "준비 중"이고 아무것도 저장하지 않는다
         verify(a);
-        setPremium(leaf, true);
         mvc.perform(get("/me/servers/{id}", leaf).with(as(a)))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("디스코드 알림은 준비 중입니다.")))
@@ -373,18 +370,8 @@ class OwnerIntegrationTest {
     // ---------------------------------------------------------------- 배너
 
     @Test
-    void bannerIsForPremiumServersAndIsChecked() throws Exception {
+    void bannerIsCheckedAndShownOnTheServerPage() throws Exception {
         verify(a);
-        // 무료 서버
-        mvc.perform(multipart("/me/servers/{id}/banner", leaf).file(banner(png(400, 100))).with(as(a)).with(csrf()))
-                .andExpect(redirectedUrl("/me/servers/" + leaf))
-                .andExpect(flash().attribute("error", "배너는 유료 서버만 올릴 수 있습니다."));
-        mvc.perform(get("/me/servers/{id}", leaf).with(as(a)))
-                .andExpect(content().string(containsString("배너는 유료 서버만 올릴 수 있습니다.")))
-                .andExpect(content().string(not(containsString("type=\"file\""))));
-        assertThat(count("SELECT COUNT(*) FROM server_banners")).isZero();
-
-        setPremium(leaf, true);
         mvc.perform(get("/me/servers/{id}", leaf).with(as(a)))
                 .andExpect(content().string(containsString("enctype=\"multipart/form-data\"")))
                 .andExpect(content().string(containsString("data-max-bytes=\"1048576\"")));
@@ -438,18 +425,53 @@ class OwnerIntegrationTest {
         long newId = jdbc.sql("SELECT id FROM server_banners").query(Long.class).single();
         assertThat(newId).isNotEqualTo(bannerId);
 
-        // 유료 기간이 끝나면 화면에서만 감춘다
-        setPremium(leaf, false);
+        mvc.perform(post("/me/servers/{id}/banner/delete", leaf).with(as(a)).with(csrf()))
+                .andExpect(flash().attribute("message", "배너를 지웠습니다."));
         mvc.perform(get("/server/leaf"))
                 .andExpect(content().string(not(containsString("/banner-image/"))))
                 .andExpect(content().string(not(containsString("서버 소개</h2>"))));
-        mvc.perform(get("/me/servers/{id}", leaf).with(as(a)))
-                .andExpect(content().string(containsString("유료 기간이 끝나 서버 화면에는 보이지 않습니다.")));
-
-        mvc.perform(post("/me/servers/{id}/banner/delete", leaf).with(as(a)).with(csrf()))
-                .andExpect(flash().attribute("message", "배너를 지웠습니다."));
         assertThat(count("SELECT COUNT(*) FROM server_banners")).isZero();
         mvc.perform(get("/banner-image/{id}.png", newId)).andExpect(status().isNotFound());
+    }
+
+    // ---------------------------------------------------------------- 성적표
+
+    @Test
+    void reportCardIsOnlyForTheOwner() throws Exception {
+        collector.collectOnce();
+        clock.advance(Duration.ofDays(7));
+        mc.setStatusJson(statusJson("§a풀잎 서버").replace("\"online\": 3", "\"online\": 6"));
+        collector.collectOnce(); // 지난 주 3명, 이번 주 6명
+        verify(a);
+
+        mvc.perform(get("/me/servers/{id}", leaf).with(as(a)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().string(containsString("<h2>성적표</h2>")))
+                .andExpect(content().string(containsString("서버 주인에게만 보입니다")))
+                .andExpect(content().string(containsString("aria-labelledby=\"report-week\"")))
+                .andExpect(content().string(containsString("aria-labelledby=\"report-month\"")))
+                .andExpect(content().string(containsString("지난 주 12월 7일~12월 13일 · 이번 주 12월 14일~오늘")))
+                .andExpect(content().string(matchesPattern("(?s).*<td>평균 접속자</td>\\s*<td class=\"num\">3.0명</td>"
+                        + "\\s*<td class=\"num\">6.0명</td>\\s*<td class=\"num\"><span class=\"chg chg-good\">\\+100%</span>.*")))
+                .andExpect(content().string(not(containsString("유료"))));
+        // 다른 회원과 로그인하지 않은 사람은 관리 화면을 열 수 없고, 공개 화면에는 주인에게도 나오지 않는다
+        mvc.perform(get("/me/servers/{id}", leaf).with(as(b))).andExpect(status().isNotFound());
+        mvc.perform(get("/me/servers/{id}", leaf)).andExpect(redirectedUrl("/login"));
+        for (RequestPostProcessor who : new RequestPostProcessor[] {null, as(a), as(b)}) {
+            MockHttpServletRequestBuilder req = get("/server/leaf");
+            mvc.perform(who == null ? req : req.with(who)).andExpect(status().isOk())
+                    .andExpect(content().string(not(containsString("성적표"))))
+                    .andExpect(content().string(not(containsString("report-table"))));
+        }
+    }
+
+    @Test
+    void settingsOpenForServersTheCacheDoesNotKnowYet() throws Exception {
+        long fresh = addServer("newsrv", 2, false); // 화면 캐시를 새로 만들기 전
+        own(a, fresh, null);
+        mvc.perform(get("/me/servers/{id}", fresh).with(as(a))).andExpect(status().isOk())
+                .andExpect(content().string(containsString("아직 기록이 없습니다.")));
     }
 
     // ---------------------------------------------------------------- 해제
@@ -494,11 +516,9 @@ class OwnerIntegrationTest {
     void introRendersForEveryKindOfServer() throws Exception {
         long offline = addServer("offsrv", 1, false);
         long banned = addServer("bansrv", 5, true);
-        long premium = addServer("paysrv", 6, false);
         collector.collectOnce();
         long fresh = addServer("newsrv", 2, false); // 아직 한 번도 확인 안 됨
-        setPremium(premium, true);
-        for (long id : new long[] {leaf, offline, banned, premium, fresh}) {
+        for (long id : new long[] {leaf, offline, banned, fresh}) {
             own(a, id, "소개 " + id);
         }
         // 주인만 있고 쓴 내용은 없는 서버
@@ -506,7 +526,7 @@ class OwnerIntegrationTest {
         own(b, empty, null);
         cache.refresh();
 
-        for (String name : new String[] {"leaf", "offsrv", "bansrv", "paysrv", "newsrv"}) {
+        for (String name : new String[] {"leaf", "offsrv", "bansrv", "newsrv"}) {
             for (RequestPostProcessor who : new RequestPostProcessor[] {null, as(a), as(b)}) {
                 MockHttpServletRequestBuilder req = get("/server/{n}", name);
                 if (who != null) {
@@ -572,13 +592,6 @@ class OwnerIntegrationTest {
                 """)
                 .param("name", name).param("port", port).param("banned", banned).update();
         return jdbc.sql("SELECT id FROM servers WHERE name = :name").param("name", name).query(Long.class).single();
-    }
-
-    private void setPremium(long id, boolean on) {
-        jdbc.sql("UPDATE servers SET premium_until = :t WHERE id = :id")
-                .param("t", on ? LocalDateTime.of(2027, 1, 1, 0, 0) : LocalDateTime.of(2026, 1, 1, 0, 0))
-                .param("id", id).update();
-        cache.refresh();
     }
 
     private static MockMultipartFile banner(byte[] bytes) {

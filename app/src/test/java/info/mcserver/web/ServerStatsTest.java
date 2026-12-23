@@ -150,7 +150,7 @@ class ServerStatsTest {
     @Test
     void outageListClipsOutagesStartedBeforeWindow() {
         Instant from = NOW.minus(Duration.ofDays(7));
-        // 20일 전에 시작해 6일 전에 끝난 장애: 무료 서버(7일)에는 기간 안 부분만, 이전부터로 표시
+        // 20일 전에 시작해 6일 전에 끝난 장애: 7일만 볼 때는 기간 안 부분만, 이전부터로 표시
         Outage longOne = new Outage(NOW.minus(Duration.ofDays(20)), NOW.minus(Duration.ofDays(6)));
         OutageEntry e = ServerStats.outageList(List.of(longOne), from, NOW, 10).get(0);
         assertThat(e.start()).isEqualTo(from);
@@ -354,6 +354,6 @@ class ServerStatsTest {
                 checked, online, online ? 1 : null, 10, 1,
                 "Paper", 769, "", false, false,
                 checked ? NOW : null, lastOnline, null, null, null,
-                null, null, 0, false, null);
+                null, null, 0);
     }
 }

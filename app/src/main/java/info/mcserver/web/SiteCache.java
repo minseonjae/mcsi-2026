@@ -51,15 +51,15 @@ public class SiteCache {
     static final Duration CHART_BUCKET = Duration.ofMinutes(5);
     static final int UPTIME_DAYS = 30;
     private static final int VERSION_SLICES = 7;
-    static final int FREE_DAYS = 7;
-    static final int PREMIUM_DAYS = 365;
+    /** 장기 그래프, 일별 기록, 버전·MOTD 기록을 보여 주는 기간 */
+    static final int RECORD_DAYS = 365;
     static final int HISTORY_LIMIT = 10;
     /** 요약 숫자·응답 속도 그래프 기간 */
     static final int SUMMARY_DAYS = 7;
-    /** 요일별 최고·히트맵 기간: 무료 7일, 유료 4주. 히트맵(시간대별)은 유료만 */
-    static final int HEAT_FREE_DAYS = 7;
-    static final int HEAT_PREMIUM_DAYS = 28;
-    /** 장애를 찾는 기간 (1분 기록 보관 기간) */
+    /** 요일별 최고·시간대별 히트맵 기간 */
+    static final int HEAT_DAYS = 28;
+    static final String HEAT_LABEL = "최근 4주";
+    /** 장애를 찾고 보여 주는 기간 (1분 기록 보관 기간) */
     static final int OUTAGE_SCAN_DAYS = 30;
     /** 끝난 장애 목록을 30일 전체에서 다시 찾는 간격. 그 사이에는 마지막 온라인 확인 이후만 찾는다 */
     static final Duration OUTAGE_FULL_SCAN_EVERY = Duration.ofHours(1);
@@ -84,6 +84,7 @@ public class SiteCache {
     private final SiteQueries queries;
     private final Clock clock;
     private final ZoneId zone;
+    private final boolean showTrends;
     private final JsonMapper json;
     private final DateTimeFormatter hourMinute;
 
@@ -94,8 +95,10 @@ public class SiteCache {
     private final Map<Long, RoundEntry<LongTerm>> longTerms = new ConcurrentHashMap<>();
     /** 서버 상세 추가 통계. 회차가 바뀌면 비운다. 만든 회차(Snapshot)와 함께 둔다 */
     private final Map<Long, RoundEntry<ServerStats>> serverStats = new ConcurrentHashMap<>();
-    /** 유료 분석 (유료 서버만). 회차가 바뀌면 비운다. 만든 회차(Snapshot)와 함께 둔다 */
-    private final Map<Long, RoundEntry<PremiumAnalytics>> analytics = new ConcurrentHashMap<>();
+    /** 성적표 (주인의 관리 화면). 회차가 바뀌면 비운다. 만든 회차(Snapshot)와 함께 둔다 */
+    private final Map<Long, RoundEntry<List<ReportCard>>> reports = new ConcurrentHashMap<>();
+    /** 순위 추이·업데이트 효과 (숨긴 동안에는 비어 있음). 회차가 바뀌면 비운다. 만든 회차(Snapshot)와 함께 둔다 */
+    private final Map<Long, RoundEntry<ServerTrends>> trends = new ConcurrentHashMap<>();
     /**
      * 서버별 끝난 장애 목록. 끝난 장애는 바뀌지 않으므로 회차가 바뀌어도 비우지 않는다
      * (회차마다 1분 기록 30일치를 다시 훑지 않게). 1분 기록은 뒤에 붙기만 한다고 본다.
@@ -106,6 +109,7 @@ public class SiteCache {
         this.queries = queries;
         this.clock = clock;
         this.zone = props.zone();
+        this.showTrends = props.showTrends();
         this.json = json;
         this.hourMinute = DateTimeFormatter.ofPattern("HH:mm").withZone(zone);
     }
@@ -161,9 +165,7 @@ public class SiteCache {
                     r.allTimePeak(), todayPeak, yesterdayPeak,
                     uptime.get(r.id()), peakChange(todayPeak, yesterdayPeak),
                     // 밴 서버는 전체 합계에 들어가지 않으므로 비율도 0
-                    !r.banned() && totalPlayers > 0 ? players / (double) totalPlayers : 0,
-                    r.premiumUntil() != null && r.premiumUntil().isAfter(now),
-                    r.premiumUntil() != null && r.premiumUntil().isAfter(now) ? r.premiumUntil() : null));
+                    !r.banned() && totalPlayers > 0 ? players / (double) totalPlayers : 0));
         }
 
         Map<String, ServerView> byName = new HashMap<>();
@@ -188,7 +190,8 @@ public class SiteCache {
         serverCharts.clear();
         longTerms.clear();
         serverStats.clear();
-        analytics.clear();
+        reports.clear();
+        trends.clear();
         // 삭제된 서버의 장애 목록은 버린다
         outageScans.keySet().retainAll(Set.copyOf(servers.stream().map(ServerView::id).toList()));
         return s;
@@ -203,7 +206,7 @@ public class SiteCache {
         });
     }
 
-    /** 장기 그래프와 버전·MOTD 기록. 무료 서버는 최근 7일까지만. server 는 snap 에서 찾은 값 */
+    /** 장기 그래프와 버전·MOTD 기록 (최근 1년). server 는 snap 에서 찾은 값 */
     public LongTerm longTerm(Snapshot snap, ServerView server) {
         return perRound(longTerms, snap, server.id(), () -> buildLongTerm(server));
     }
@@ -223,30 +226,25 @@ public class SiteCache {
 
     private LongTerm buildLongTerm(ServerView server) {
         Instant now = clock.instant();
-        int allowedDays = server.premium() ? PREMIUM_DAYS : FREE_DAYS;
-        List<SiteQueries.HourRow> hours = queries.hourlySince(server.id(), now.minus(Duration.ofDays(allowedDays)));
+        Instant since = now.minus(Duration.ofDays(RECORD_DAYS));
+        List<SiteQueries.HourRow> hours = queries.hourlySince(server.id(), since);
 
         List<Range> ranges = new ArrayList<>();
         for (RangeType type : RangeType.values()) {
-            if (type.days > allowedDays) {
-                ranges.add(new Range(type.key, type.label, true, null, null));
-                continue;
-            }
             Instant from = now.minus(Duration.ofDays(type.days));
             List<SiteQueries.HourRow> in = hours.stream().filter(h -> !h.at().isBefore(from)).toList();
             long checks = in.stream().mapToLong(SiteQueries.HourRow::checks).sum();
             long online = in.stream().mapToLong(SiteQueries.HourRow::onlineChecks).sum();
-            ranges.add(new Range(type.key, type.label, false,
+            ranges.add(new Range(type.key, type.label,
                     in.isEmpty() ? null : json.writeValueAsString(rollUp(in, type, now)),
                     checks > 0 ? online / (double) checks : null));
         }
 
-        Instant since = now.minus(Duration.ofDays(allowedDays));
         List<HistoryEntry> versions = queries.history(server.id(), "VERSION", since, HISTORY_LIMIT).stream()
                 .map(h -> new HistoryEntry(h.value(), h.firstSeen(), h.lastSeen())).toList();
         List<HistoryEntry> motds = queries.history(server.id(), "MOTD", since, HISTORY_LIMIT).stream()
                 .map(h -> new HistoryEntry(MotdHtml.render(h.value()), h.firstSeen(), h.lastSeen())).toList();
-        return new LongTerm(allowedDays, List.copyOf(ranges), versions, motds);
+        return new LongTerm(RECORD_DAYS, List.copyOf(ranges), versions, motds);
     }
 
     /**
@@ -260,38 +258,30 @@ public class SiteCache {
     private ServerStats buildStats(Snapshot snap, ServerView server) {
         Instant now = clock.instant();
         LocalDate today = LocalDate.ofInstant(now, zone);
-        int allowedDays = server.premium() ? PREMIUM_DAYS : FREE_DAYS;
-        int heatDays = server.premium() ? HEAT_PREMIUM_DAYS : HEAT_FREE_DAYS;
         Instant summaryFrom = now.minus(Duration.ofDays(SUMMARY_DAYS));
 
-        // 시간별 요약: 히트맵 기간과 요약 기간 중 긴 쪽만큼 한 번 읽는다
-        List<SiteQueries.HourRow> hours = queries.hourlySince(server.id(),
-                now.minus(Duration.ofDays(Math.max(heatDays, SUMMARY_DAYS))));
+        // 시간별 요약: 히트맵에 쓰는 4주치를 한 번 읽고, 요약 숫자는 그중 최근 7일만 쓴다
+        List<SiteQueries.HourRow> hours = queries.hourlySince(server.id(), now.minus(Duration.ofDays(HEAT_DAYS)));
         List<SiteQueries.HourRow> week = hours.stream().filter(h -> !h.at().isBefore(summaryFrom)).toList();
-        Instant heatFrom = now.minus(Duration.ofDays(heatDays));
-        List<SiteQueries.HourRow> heatHours = hours.stream().filter(h -> !h.at().isBefore(heatFrom)).toList();
-        String heatLabel = heatDays == HEAT_PREMIUM_DAYS ? "최근 4주" : "최근 7일";
 
         // 장애: 1분 기록이 남아 있는 30일 전체에서 찾는다 (연속 가동 시간 계산에도 씀)
         Instant scanFrom = now.minus(Duration.ofDays(OUTAGE_SCAN_DAYS));
         List<SiteQueries.Outage> outages = server.checked() ? outages(server.id(), now) : List.of();
         Instant firstRecord = server.checked() && server.online()
                 ? queries.firstSnapshotSince(server.id(), scanFrom).orElse(null) : null;
-        int outageDays = Math.min(allowedDays, OUTAGE_SCAN_DAYS);
+        // 온라인인 적을 한 번도 못 본 서버는 기록을 시작하기 전부터 꺼져 있던 것이라, 언제 꺼졌는지 모른다
+        List<SiteQueries.Outage> listed = server.lastOnlineAt() != null ? outages
+                : outages.stream().map(o -> new SiteQueries.Outage(o.start(), o.end(), true)).toList();
 
-        // 일별 기록: 볼 수 있는 기간만큼 한 번 읽어 기간별로 자른다
-        List<SiteQueries.DayRow> dayRows = queries.dailySince(server.id(), today.minusDays(allowedDays - 1));
+        // 일별 기록: 1년치를 한 번 읽어 기간별로 자른다
+        List<SiteQueries.DayRow> dayRows = queries.dailySince(server.id(), today.minusDays(RECORD_DAYS - 1));
         List<ServerStats.DailyRange> daily = new ArrayList<>();
         for (RangeType type : RangeType.values()) {
-            boolean dense = type.days > 31;
-            if (type.days > allowedDays) {
-                daily.add(new ServerStats.DailyRange(type.key, type.label, true, null, List.of(), null, dense));
-                continue;
-            }
             var data = ServerStats.daily(dayRows, today.minusDays(type.days - 1), today, zone);
-            daily.add(new ServerStats.DailyRange(type.key, type.label, false,
+            daily.add(new ServerStats.DailyRange(type.key, type.label,
                     data == null ? null : json.writeValueAsString(data.bars()),
-                    data == null ? List.of() : data.days(), data == null ? null : data.uptimeSummary(), dense));
+                    data == null ? List.of() : data.days(), data == null ? null : data.uptimeSummary(),
+                    type.days > 31));
         }
 
         SiteCache.ChartData ping = ServerStats.pingSeries(week, now, zone);
@@ -301,69 +291,74 @@ public class SiteCache {
                 ServerStats.streak(server, outages, scanFrom, firstRecord, now, OUTAGE_SCAN_DAYS),
                 ServerStats.downtime(outages, summaryFrom, now),
                 liveRank(snap, server),
-                ServerStats.weekdayPeaks(dayRows, today.minusDays(heatDays - 1), today, zone, heatLabel),
-                // 시간대별 히트맵은 유료 서버만 (무료 서버는 계산도, 화면에 내보내지도 않는다)
-                server.premium() ? ServerStats.heatmap(heatHours, zone, heatLabel) : null,
+                ServerStats.weekdayPeaks(dayRows, today.minusDays(HEAT_DAYS - 1), today, zone, HEAT_LABEL),
+                ServerStats.heatmap(hours, zone, HEAT_LABEL),
                 List.copyOf(daily),
                 ping == null ? null : json.writeValueAsString(ping),
-                ServerStats.outageList(outages, now.minus(Duration.ofDays(outageDays)), now, ServerStats.OUTAGE_LIMIT),
-                outageDays);
+                ServerStats.outageList(listed, scanFrom, now, ServerStats.OUTAGE_LIMIT),
+                OUTAGE_SCAN_DAYS, ServerStats.downtime(outages, scanFrom, now).count());
     }
 
     /**
-     * 유료 분석 (순위 추이, 업데이트 효과, 성적표). 무료 서버는 null: 계산하지 않고 화면에도 숫자를 내보내지 않는다.
+     * 성적표 (주간, 월간). 그 서버의 인증된 주인에게만 보여 준다 (주인인지는 부르는 쪽인 OwnerController 가 확인).
      * 같은 회차 안에서는 한 번만 계산한다. server 는 snap 에서 찾은 값
      */
-    public PremiumAnalytics analytics(Snapshot snap, ServerView server) {
-        if (!server.premium()) {
-            return null;
-        }
-        return perRound(analytics, snap, server.id(), () -> buildAnalytics(server));
+    public List<ReportCard> reports(Snapshot snap, ServerView server) {
+        return perRound(reports, snap, server.id(), () -> buildReports(server));
     }
 
-    private PremiumAnalytics buildAnalytics(ServerView server) {
+    private List<ReportCard> buildReports(ServerView server) {
         Instant now = clock.instant();
         LocalDate today = LocalDate.ofInstant(now, zone);
-        // 성적표: 주는 월요일부터, 달은 1일부터 (서울 날짜)
+        // 주는 월요일부터, 달은 1일부터 (서울 날짜)
         LocalDate weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         LocalDate monthStart = today.withDayOfMonth(1);
         LocalDate prevWeek = weekStart.minusWeeks(1);
         LocalDate prevMonth = monthStart.minusMonths(1);
-        LocalDate reportFrom = prevMonth.isBefore(prevWeek) ? prevMonth : prevWeek;
+        LocalDate from = prevMonth.isBefore(prevWeek) ? prevMonth : prevWeek;
+
+        List<SiteQueries.HourRow> hours = queries.hourlySince(server.id(), startOf(from));
+        List<SiteQueries.DayRow> days = queries.dailySince(server.id(), from);
+        // 밴 서버는 순위에 없으므로 읽지 않는다
+        List<SiteQueries.DayRank> ranks = server.banned() ? List.of() : queries.dailyRanks(server.id(), from);
+        return List.of(
+                ReportCard.of("week", "주간", "지난 주", "이번 주", prevWeek, weekStart, 7,
+                        today, now, hours, days, ranks, zone),
+                ReportCard.of("month", "월간", "지난 달", "이번 달", prevMonth, monthStart,
+                        today.lengthOfMonth(), today, now, hours, days, ranks, zone));
+    }
+
+    /**
+     * 순위 추이와 업데이트 효과. 숨겨 둔 동안(mcsi.show-trends 가 false)에는 계산하지 않고 null.
+     * 같은 회차 안에서는 한 번만 계산한다. server 는 snap 에서 찾은 값
+     */
+    public ServerTrends trends(Snapshot snap, ServerView server) {
+        return showTrends ? perRound(trends, snap, server.id(), () -> buildTrends(server)) : null;
+    }
+
+    private ServerTrends buildTrends(ServerView server) {
+        Instant now = clock.instant();
+        LocalDate today = LocalDate.ofInstant(now, zone);
 
         // 순위: 1년치를 한 번 읽어 기간별로 자른다. 밴 서버는 순위에 없으므로 읽지 않는다
         List<SiteQueries.DayRank> ranks = server.banned() ? List.of()
-                : queries.dailyRanks(server.id(), today.minusDays(PREMIUM_DAYS - 1));
-        List<PremiumAnalytics.RankRange> rankRanges = new ArrayList<>();
+                : queries.dailyRanks(server.id(), today.minusDays(RECORD_DAYS - 1));
+        List<ServerTrends.RankRange> rankRanges = new ArrayList<>();
         for (RangeType type : List.of(RangeType.MONTH, RangeType.YEAR)) {
-            var data = PremiumAnalytics.rankData(ranks, today.minusDays(type.days - 1), today);
-            rankRanges.add(new PremiumAnalytics.RankRange(type.key, type.label,
+            var data = ServerTrends.rankData(ranks, today.minusDays(type.days - 1), today);
+            rankRanges.add(new ServerTrends.RankRange(type.key, type.label,
                     data == null ? null : json.writeValueAsString(data.chart()), data == null ? null : data.summary()));
         }
 
-        // 업데이트 효과와 성적표에 필요한 시간별 요약을 한 번에 읽는다 (가장 이른 변경 7일 전 또는 지난달 1일부터)
-        List<PremiumAnalytics.UpdateGroup> groups = PremiumAnalytics.groupChanges(
-                queries.historyChanges(server.id(), now.minus(Duration.ofDays(PREMIUM_DAYS)),
-                        PremiumAnalytics.CHANGE_FETCH),
-                PremiumAnalytics.UPDATE_LIMIT);
-        Instant hoursFrom = startOf(reportFrom);
-        for (var g : groups) {
-            Instant from = g.at().truncatedTo(java.time.temporal.ChronoUnit.HOURS).minus(PremiumAnalytics.EFFECT_WINDOW);
-            if (from.isBefore(hoursFrom)) {
-                hoursFrom = from;
-            }
-        }
-        List<SiteQueries.HourRow> hours = queries.hourlySince(server.id(), hoursFrom);
-        List<SiteQueries.DayRow> days = queries.dailySince(server.id(), reportFrom);
-
-        List<PremiumAnalytics.UpdateEffect> updates = groups.stream()
-                .map(g -> PremiumAnalytics.effect(g, hours, now)).toList();
-        List<PremiumAnalytics.Report> reports = List.of(
-                PremiumAnalytics.report("week", "주간", "지난 주", "이번 주", prevWeek, weekStart, 7,
-                        today, now, hours, days, ranks, zone),
-                PremiumAnalytics.report("month", "월간", "지난 달", "이번 달", prevMonth, monthStart,
-                        today.lengthOfMonth(), today, now, hours, days, ranks, zone));
-        return new PremiumAnalytics(List.copyOf(rankRanges), updates, reports);
+        // 업데이트 효과: 가장 이른 변경 7일 전부터의 시간별 요약을 한 번에 읽는다
+        List<ServerTrends.UpdateGroup> groups = ServerTrends.groupChanges(
+                queries.historyChanges(server.id(), now.minus(Duration.ofDays(RECORD_DAYS)), ServerTrends.CHANGE_FETCH),
+                ServerTrends.UPDATE_LIMIT);
+        List<SiteQueries.HourRow> hours = groups.isEmpty() ? List.of()
+                : queries.hourlySince(server.id(), groups.getLast().at()
+                        .truncatedTo(java.time.temporal.ChronoUnit.HOURS).minus(ServerTrends.EFFECT_WINDOW));
+        return new ServerTrends(List.copyOf(rankRanges),
+                groups.stream().map(g -> ServerTrends.effect(g, hours, now)).toList());
     }
 
     /**
@@ -636,20 +631,19 @@ public class SiteCache {
     }
 
     /**
-     * @param allowedDays 볼 수 있는 기간 (무료 7, 유료 365)
-     * @param versions    버전 기록 (최근에 본 순)
-     * @param motds       MOTD 기록, value 는 안전한 HTML
+     * @param days     버전·MOTD 기록을 보여 주는 기간
+     * @param versions 버전 기록 (최근에 본 순)
+     * @param motds    MOTD 기록, value 는 안전한 HTML
      */
-    public record LongTerm(int allowedDays, List<Range> ranges, List<HistoryEntry> versions,
+    public record LongTerm(int days, List<Range> ranges, List<HistoryEntry> versions,
                            List<HistoryEntry> motds) {
     }
 
     /**
-     * @param locked    유료 전용이라 잠김
      * @param chartJson 그래프 데이터, 기록이 없으면 null
      * @param uptime    이 기간 가동률 0~1
      */
-    public record Range(String key, String label, boolean locked, String chartJson, Double uptime) {
+    public record Range(String key, String label, String chartJson, Double uptime) {
     }
 
     public record HistoryEntry(String value, Instant firstSeen, Instant lastSeen) {

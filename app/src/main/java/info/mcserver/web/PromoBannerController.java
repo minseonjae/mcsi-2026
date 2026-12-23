@@ -24,7 +24,7 @@ import info.mcserver.web.SiteCache.Snapshot;
 /**
  * 홍보 배너 이미지. 다른 사이트에 붙인 배너는 방문자마다 불려 오므로, 그린 PNG 를 서버·스타일별로
  * 수집 회차마다 한 번만 만들어 메모리에 둔다 (회차가 바뀌면 통째로 버림). 받는 쪽도 1분 캐시.
- * 칸 수는 그 회차 스냅숏의 서버로 정해진다 (무료 1칸, 유료는 스타일 수만큼) — 그 밖의 이름·스타일은
+ * 칸 수는 그 회차 스냅숏의 서버로 정해진다 (서버마다 스타일 수만큼) — 그 밖의 이름·스타일은
  * 404 이거나 기본 칸으로 모이므로, 회차마다 서버·스타일 하나를 두 번 그리는 일은 없다.
  * 한꺼번에 그리는 수도 {@link #RENDER_SLOTS} 개로 묶고, 오래 밀리면 503 으로 돌려보낸다.
  */
@@ -56,7 +56,7 @@ public class PromoBannerController {
         if (server == null) {
             return ResponseEntity.notFound().build();
         }
-        Style chosen = Style.of(style, server.premium()); // 무료 서버는 style 을 무시하고 기본
+        Style chosen = Style.of(style);
         byte[] png;
         try {
             png = png(snap, server, chosen);

@@ -68,13 +68,14 @@ management:
 
 mcsi:
   zone: Asia/Seoul # 날짜(오늘/어제) 계산 기준. DB 시각 컬럼은 모두 UTC
+  show-trends: false # 서버 화면의 순위 추이·업데이트 효과. 온라인 서버가 적어 보여 줄 내용이 없어서 숨겨 둔다. true 면 보임
   collector:
     enabled: true         # false 면 주기 수집을 끔 (테스트용)
     interval: PT1M        # 수집 주기
     timeout: PT3S         # 서버 1곳 접속/응답 제한 시간
     concurrency: 64       # 동시에 확인할 서버 수
     snapshot-retention: P30D # snapshots 보관 기간 (daily_stats 는 영구)
-    history-retention: P400D # 시간별 요약·버전/MOTD 기록 보관 기간 (유료 1년 + 여유)
+    history-retention: P400D # 시간별 요약·버전/MOTD 기록 보관 기간 (화면에 보이는 1년 + 여유)
   visitors:
     # 옛 사이트 누적 방문자 (옛 total/ 폴더의 날짜별 IP 수 합 + 옛 보정값 19556).
     # 2026-12-08 스냅샷 기준. 5단계 전환 때 최신 값으로 다시 맞춘다
@@ -93,8 +94,6 @@ mcsi:
     # openid 범위만 쓴다 (계정 고유번호만 받음). 키가 없으면 회원 로그인은 "준비 중"
     google-client-id: ${GOOGLE_CLIENT_ID:}
     google-client-secret: ${GOOGLE_CLIENT_SECRET:}
-  premium:
-    price: ${PREMIUM_PRICE:} # 유료 안내 화면의 가격 문구. 비어 있으면 "가격 미정"
   alerts:
     # 디스코드 웹후크 주소 암호화 키 (openssl rand -base64 32). 비어 있으면 알림 기능은 "준비 중"
     # 바꾸면 저장된 주소를 읽을 수 없어 주인이 다시 넣어야 한다

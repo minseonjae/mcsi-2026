@@ -29,14 +29,15 @@ import info.mcserver.web.SiteQueries.Outage;
  * @param week       최근 7일 장애 수와 총 중단 시간
  * @param rank       실시간 접속자 순위
  * @param weekdays   요일별 하루 최고 접속자와 그 시각
- * @param heatmap    요일·시간대별 평균 접속자. 유료 서버만, 무료 서버는 null (계산하지 않음)
+ * @param heatmap    요일·시간대별 평균 접속자
  * @param daily      일별 최고 접속자·가동률 (기간별)
  * @param pingJson   최근 7일 시간별 평균 응답 속도 그래프. 기록 없으면 null
  * @param outages    최근 outageDays 일 장애 목록 (최근 순, 최대 10개)
+ * @param outageCount 최근 outageDays 일의 장애 수. 목록보다 많으면 화면에 "N건 중 최근 10건" 으로 적는다
  */
 public record ServerStats(Double avgPlayers, BusyHour busyHour, Streak streak, Downtime week, Rank rank,
                           WeekdayPeaks weekdays, Heatmap heatmap, List<DailyRange> daily, String pingJson,
-                          List<OutageEntry> outages, int outageDays) {
+                          List<OutageEntry> outages, int outageDays, int outageCount) {
 
     static final int HEAT_LEVELS = 5;
     /** 요일별 막대 길이 단계 (5% 단위, wd-bar-0 ~ wd-bar-20) */
@@ -76,7 +77,7 @@ public record ServerStats(Double avgPlayers, BusyHour busyHour, Streak streak, D
     }
 
     /**
-     * @param label   "최근 7일" / "최근 4주"
+     * @param label   "최근 4주"
      * @param rows    월~일 7줄, 줄마다 0~23시 24칸
      * @param min     기록이 있는 칸 중 가장 낮은 평균, 없으면 null
      * @param max     가장 높은 평균, 없으면 null
@@ -93,7 +94,7 @@ public record ServerStats(Double avgPlayers, BusyHour busyHour, Streak streak, D
     }
 
     /**
-     * @param label "최근 7일" / "최근 4주"
+     * @param label "최근 4주"
      * @param rows  월~일 7줄
      */
     public record WeekdayPeaks(String label, List<WeekdayPeak> rows) {
@@ -124,7 +125,7 @@ public record ServerStats(Double avgPlayers, BusyHour busyHour, Streak streak, D
      * @param uptimeSummary 가동률 칸 요약 (화면 낭독기용)
      * @param dense     1년처럼 칸이 많아 여러 줄로 감싸는지
      */
-    public record DailyRange(String key, String label, boolean locked, String chartJson, List<UptimeDay> days,
+    public record DailyRange(String key, String label, String chartJson, List<UptimeDay> days,
                              String uptimeSummary, boolean dense) {
     }
 
@@ -342,7 +343,7 @@ public record ServerStats(Double avgPlayers, BusyHour busyHour, Streak streak, D
     /**
      * 장애 목록: [from, now] 와 겹치는 것, 최근 시작 순, 최대 limit 개.
      * downtime() 과 같이 from 앞으로 걸친 장애는 from 부터로 자르고 clipped 로 표시한다
-     * (무료 서버가 기간 밖 기록을 보지 않게, 요약 숫자의 총 중단 시간과 맞게)
+     * (요약 숫자의 총 중단 시간과 맞게)
      */
     static List<OutageEntry> outageList(List<Outage> outages, Instant from, Instant now, int limit) {
         return outages.stream()

@@ -31,7 +31,7 @@
             </tr>
             </thead>
             <tbody>
-            <!--/* 유료 서버는 줄 바탕과 "유료" 표시만 다르다. 순서는 모든 서버가 같은 기준 (SiteCache.rank) */-->
+            <!--/* 순서는 모든 서버가 같은 기준 (SiteCache.rank) */-->
             <tr th:each="e : ${entries}" th:with="s=${e.server}" th:attr="data-href=@{/server/{name}(name=${s.name})}">
                 <td class="col-rank" th:text="${e.rank}">1</td>
                 <td>

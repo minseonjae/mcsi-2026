@@ -12,17 +12,19 @@ import jakarta.validation.constraints.NotNull;
 
 /**
  * application.yml 의 {@code mcsi.*} 설정. 꼭 있어야 하는 값이 빠지면 앱이 시작하지 않는다.
- * login, premium, security, alerts 는 없어도 되는 설정이라 검사하지 않는다 (코드에서 null 을 확인함).
+ * login, security, alerts 는 없어도 되는 설정이라 검사하지 않는다 (코드에서 null 을 확인함).
+ *
+ * @param showTrends 서버 화면에 순위 추이·업데이트 효과를 보일지 (ServerTrends). 기본은 숨김
  */
 @Validated
 @ConfigurationProperties("mcsi")
 public record McsiProperties(@NotNull ZoneId zone, @NotNull @Valid Collector collector, Visitors visitors,
                              Security security, @NotNull @Valid Add add, @NotNull @Valid Admin admin,
-                             Login login, Premium premium, Alerts alerts) {
+                             Login login, Alerts alerts, boolean showTrends) {
 
     /**
      * @param snapshotRetention 1분 기록 보관 기간
-     * @param historyRetention  시간별 요약·버전/MOTD 기록 보관 기간 (유료 1년 + 여유)
+     * @param historyRetention  시간별 요약·버전/MOTD 기록 보관 기간 (화면에 보이는 1년 + 여유)
      */
     public record Collector(@NotNull Duration interval, @NotNull Duration timeout, @Min(1) int concurrency,
                             @NotNull Duration snapshotRetention, @NotNull Duration historyRetention) {
@@ -65,10 +67,6 @@ public record McsiProperties(@NotNull ZoneId zone, @NotNull @Valid Collector col
 
     /** 회원 로그인(구글) 키. 키가 있을 때만 로그인 버튼이 나온다 */
     public record Login(String googleClientId, String googleClientSecret) {
-    }
-
-    /** @param price 유료 가격 표시 문구 (예: "월 3,000원"). 비어 있으면 "가격 미정" */
-    public record Premium(String price) {
     }
 
     /**

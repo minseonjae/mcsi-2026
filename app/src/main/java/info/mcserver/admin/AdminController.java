@@ -4,12 +4,7 @@ import static info.mcserver.support.DbTime.fromDb;
 import static info.mcserver.support.DbTime.toDb;
 
 import java.time.Clock;
-import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeParseException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,37 +23,32 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
-import info.mcserver.McsiProperties;
 import info.mcserver.web.SiteCache;
 import info.mcserver.web.visitor.VisitorCounter;
 import jakarta.servlet.http.HttpServletResponse;
 
-/** 관리자: 서버 순위 제외(밴)·삭제·복구·유료 기간, 공지 관리. 바꾼 내용은 모두 로그에 남긴다 */
+/** 관리자: 서버 순위 제외(밴)·삭제·복구·주인 해제, 공지 관리. 바꾼 내용은 모두 로그에 남긴다 */
 @Controller
 @RequestMapping("/admin")
 public class AdminController {
 
     private static final Logger log = LoggerFactory.getLogger(AdminController.class);
     static final int NOTICE_MAX = 500;
-    /** 유료 기간은 최대 10년 뒤까지 */
-    static final int PREMIUM_MAX_YEARS = 10;
     private static final String NOT_FOUND = "대상을 찾을 수 없습니다.";
 
     private final JdbcClient jdbc;
     private final SiteCache cache;
     private final Clock clock;
     private final VisitorCounter visitors;
-    private final ZoneId zone;
     private final TransactionTemplate tx;
 
     public AdminController(JdbcClient jdbc, SiteCache cache, Clock clock, VisitorCounter visitors,
-                           McsiProperties props, PlatformTransactionManager transactions) {
+                           PlatformTransactionManager transactions) {
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(transactions);
         this.cache = cache;
         this.clock = clock;
         this.visitors = visitors;
-        this.zone = props.zone();
     }
 
     @ModelAttribute
@@ -74,7 +64,7 @@ public class AdminController {
     @GetMapping
     String index(Model model) {
         model.addAttribute("servers", jdbc.sql("""
-                SELECT s.id, s.name, s.host, s.port, s.banned, s.created_at, s.deleted_at, s.premium_until,
+                SELECT s.id, s.name, s.host, s.port, s.banned, s.created_at, s.deleted_at,
                        st.online, st.players, st.last_checked_at, o.user_id AS owner_id, o.verified_at
                 FROM servers s LEFT JOIN server_status st ON st.server_id = s.id
                 LEFT JOIN server_owners o ON o.server_id = s.id
@@ -85,7 +75,6 @@ public class AdminController {
                         fromDb(rs.getObject("created_at", LocalDateTime.class)),
                         fromDb(rs.getObject("deleted_at", LocalDateTime.class)),
                         rs.getBoolean("online"), (Integer) rs.getObject("players"),
-                        premiumDate(fromDb(rs.getObject("premium_until", LocalDateTime.class))),
                         rs.getObject("owner_id", Long.class),
                         fromDb(rs.getObject("verified_at", LocalDateTime.class))))
                 .list());
@@ -96,7 +85,6 @@ public class AdminController {
                         fromDb(rs.getObject("created_at", LocalDateTime.class))))
                 .list());
         model.addAttribute("noticeMax", NOTICE_MAX);
-        model.addAttribute("today", LocalDate.ofInstant(clock.instant(), zone));
         // 방문자 수는 공개 화면에서 빼고 여기서만 본다
         model.addAttribute("visitorsToday", visitors.today());
         model.addAttribute("visitorsTotal", visitors.total());
@@ -174,36 +162,6 @@ public class AdminController {
         return done(ra, n > 0 ? "완전히 삭제했습니다." : "먼저 삭제(숨김)한 서버만 완전 삭제할 수 있습니다.");
     }
 
-    /**
-     * 유료 기간 설정. 날짜(그날 끝까지, 한국 시각)를 넣으면 그때까지 유료, 비우면 해제.
-     * 결제 기능이 생기기 전까지는 여기서만 정한다.
-     */
-    @PostMapping("/servers/{id}/premium")
-    String premium(@PathVariable long id, @RequestParam(defaultValue = "") String until, RedirectAttributes ra) {
-        Instant end = null;
-        String raw = until.strip();
-        if (!raw.isEmpty()) {
-            LocalDate date;
-            try {
-                date = LocalDate.parse(raw);
-            } catch (DateTimeParseException e) {
-                return done(ra, "날짜 형식이 올바르지 않습니다. 예: 2027-01-31");
-            }
-            LocalDate today = LocalDate.ofInstant(clock.instant(), zone);
-            if (date.isBefore(today) || date.isAfter(today.plusYears(PREMIUM_MAX_YEARS))) {
-                return done(ra, "유료 기간은 오늘부터 " + PREMIUM_MAX_YEARS + "년 안의 날짜로 정해 주세요.");
-            }
-            end = date.atTime(LocalTime.of(23, 59, 59)).atZone(zone).toInstant();
-        }
-        int n = jdbc.sql("UPDATE servers SET premium_until = :until WHERE id = :id AND deleted_at IS NULL")
-                .param("until", toDb(end)).param("id", id).update();
-        log.info("admin: server {} premium_until={} (rows={})", id, end, n);
-        if (n == 0) {
-            return done(ra, NOT_FOUND);
-        }
-        return done(ra, end == null ? "유료 기간을 해제했습니다." : "유료 기간을 " + raw + " 까지로 정했습니다.");
-    }
-
     /** 서버 주인 해제. 주인이 쓴 소개·링크·배너도 함께 지워진다 (FK) */
     @PostMapping("/servers/{id}/owner/delete")
     String removeOwner(@PathVariable long id, RedirectAttributes ra) {
@@ -247,11 +205,6 @@ public class AdminController {
         return jdbc.sql(sql).param("v", value).param("id", id).update();
     }
 
-    /** 저장된 유료 끝 시각을 화면용 날짜(한국)로 */
-    private LocalDate premiumDate(Instant until) {
-        return until == null ? null : until.atZone(zone).toLocalDate();
-    }
-
     private String done(RedirectAttributes ra, String message) {
         cache.refresh();
         ra.addFlashAttribute("message", message);
@@ -260,7 +213,7 @@ public class AdminController {
 
     public record ServerRow(long id, String name, String host, int port, boolean banned,
                             java.time.Instant createdAt, java.time.Instant deletedAt,
-                            boolean online, Integer players, LocalDate premiumUntil,
+                            boolean online, Integer players,
                             Long ownerId, java.time.Instant ownerVerifiedAt) {
         public String address() {
             return info.mcserver.web.ServerView.displayAddress(host, port);

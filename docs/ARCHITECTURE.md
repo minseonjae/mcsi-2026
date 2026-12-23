@@ -20,11 +20,11 @@
 | `ping` | 마인크래프트 서버 핑 (SRV, 신형·구형 프로토콜) | `MinecraftPinger`, `JndiSrvResolver`, `ChatText`, `PingResult` |
 | `net` | 사설·내부망 주소 차단 (SSRF 방어) | `AddressPolicy` |
 | `server` | 수집 대상 조회 | `ServerRepository` |
-| `web` | 공개 화면, 캐시, 통계 계산, 배너 그림 | `PageController`, `SiteCache`, `SiteQueries`, `ServerStats`, `PremiumAnalytics`, `MotdHtml`, `PromoBanner` |
+| `web` | 공개 화면, 캐시, 통계 계산, 배너 그림 | `PageController`, `SiteCache`, `SiteQueries`, `ServerStats`, `ReportCard`, `ServerTrends`, `MotdHtml`, `PromoBanner` |
 | `web.visitor` | 방문자 수 세기 | `VisitorInterceptor`, `VisitorCounter` |
 | `add` | 서버 추가 (`/add`) | `AddController`, `AddServerService`, `AttemptLimiter`, `CloudflareTurnstile`, `KisaCountryLookup` |
 | `member` | 구글 로그인, 회원 | `LoginProviders`, `MemberService`, `MemberController` |
-| `owner` | 서버 주인 인증, 소개글·링크·배너 | `OwnerService`, `OwnerController`, `BannerImage`, `BannerController` |
+| `owner` | 서버 주인 인증, 서버 관리(성적표, 소개글·링크·배너) | `OwnerService`, `OwnerController`, `BannerImage`, `BannerController` |
 | `alert` | 디스코드 장애 알림 | `AlertService`, `AlertController`, `AlertCrypto`, `DiscordClient`, `DiscordWebhook` |
 | `admin` | 관리자 화면, 보안 설정 전체 | `AdminController`, `SecurityConfig`, `AdminLoginLimitFilter` |
 | `support` | 시간 변환 도우미 | `DbTime` |
@@ -95,7 +95,7 @@ CollectorScheduler.collect()           1분마다 (시작 10초 뒤 첫 회)
 
 | 테이블 | 내용 | 보관 기간 |
 |---|---|---|
-| `servers` | 등록된 서버. 이름, 주소, 밴 여부, 숨김(`deleted_at`), 유료 기간(`premium_until`) | 영구. 관리자 "완전 삭제"로만 지움 |
+| `servers` | 등록된 서버. 이름, 주소, 밴 여부, 숨김(`deleted_at`). `premium_until` 은 유료 구분을 없애며 남겨 둔 열로, 코드에서 쓰지 않음 | 영구. 관리자 "완전 삭제"로만 지움 |
 | `server_status` | 서버별 최신 상태 (매 회차 덮어씀). 역대 최고(`peak_players`, `peak_at`) 포함 | 서버당 한 줄 |
 | `snapshots` | 서버별 1분 기록. 그래프와 장애 판정에 씀 | 30일 |
 | `daily_stats` | 서버별 하루 요약 (최고 인원, 확인 횟수, 온라인 횟수) | 영구 |
@@ -193,14 +193,14 @@ SQL 은 `resources/db/migration/`, V6 만 `java/db/migration/` 에 있습니다.
 | `GET /rank/players?page=N` | `rankPlayers` | 현재 접속자 순위 |
 | `GET /rank/peak/{all\|today\|yesterday}?page=N` | `rankPeak` | 최고 접속자 순위. 그 밖의 값은 404 |
 | `GET /search?q=` | `PageController.search` | 이름·주소 검색 (최대 64자, 페이지 없음) |
-| `GET /premium`, `/terms`, `/privacy` | `InfoController` | 안내 화면 |
+| `GET /terms`, `/privacy` | `InfoController` | 안내 화면 |
 | `GET /sitemap.xml` | `SitemapController` | 사이트맵 |
 | `GET /icon/{id}.png` | `IconController` | 서버 아이콘 |
 | `GET /banner/{name}.png?style=` | `PromoBannerController` | 468×60 홍보 배너 |
 | `GET /banner-image/{id}.png` | `owner/BannerController` | 주인이 올린 배너 |
 | `GET·POST /add` | `add/AddController` | 서버 추가 |
 | `/login`, `/me`, `/me/delete` | `member/MemberController` | 로그인, 내 정보, 탈퇴 |
-| `/me/servers/{id}/**` | `owner/OwnerController`, `alert/AlertController` | 주인 인증, 서버 설정, 알림 |
+| `/me/servers/{id}/**` | `owner/OwnerController`, `alert/AlertController` | 주인 인증, 서버 관리(성적표, 소개, 배너, 알림) |
 | `/admin/**` | `admin/AdminController` | 관리자 |
 | `/actuator/health` (`/liveness`, `/readiness`) | Spring Actuator | 상태 확인 (공개) |
 
@@ -224,7 +224,7 @@ SQL 은 `resources/db/migration/`, V6 만 `java/db/migration/` 에 있습니다.
 - **스냅숏**: 서버 목록, 이름별 찾기(NFC + 소문자), 대시보드 데이터, 순위 4종을 한 덩어리로 들고 있습니다 (`volatile Snapshot`).
 - **새로 만드는 때**: 앱 시작 직후와 매 수집 회차 뒤(`RoundSummary`). 관리자 동작과 서버 추가 뒤에도 `refresh()` 를 부릅니다. 시작 때 실패하면 첫 요청에서 다시 만듭니다.
 - **순위 규칙**: 밴 서버 제외, 현재 접속자 순위는 온라인 서버만. 값이 같으면 먼저 기록한 서버, 그다음 이름 순입니다. 공동 순위는 없습니다.
-- **서버별 추가 데이터**: 24시간 그래프, 장기 기록, 상세 통계, 유료 분석은 그 서버에 첫 요청이 올 때 계산해 회차 동안 재사용합니다. 새 스냅숏이 만들어지면 모두 비웁니다.
+- **서버별 추가 데이터**: 24시간 그래프, 장기 기록, 상세 통계, 성적표는 그 서버에 첫 요청이 올 때 계산해 회차 동안 재사용합니다. 새 스냅숏이 만들어지면 모두 비웁니다.
 - **회차 맞추기**: 요청이 읽은 스냅숏과 캐시 값의 스냅숏이 다르면 그 요청에서만 새로 계산합니다. 옛 회차 값이 새 회차 자리에 들어가지 않습니다.
 - **장애 목록**: 회차를 넘어 유지하며, 1시간마다 30일 전체를 다시 읽고 그 사이에는 마지막 온라인 이후만 다시 읽습니다.
 
@@ -243,27 +243,27 @@ SQL 은 `resources/db/migration/`, V6 만 `java/db/migration/` 에 있습니다.
 
 ---
 
-## 5. 무료와 유료 차이
+## 5. 누가 무엇을 보나
 
-유료 여부는 `servers.premium_until > 지금` 입니다. 관리자 화면에서만 정할 수 있고 (오늘부터 10년 안, 그날 한국 시간 23:59:59 로 저장), 결제 기능은 아직 없습니다.
+유료 구분은 없습니다. 모든 서버가 같은 기록을 보여 주고, 서버를 관리하는 기능만 인증한 주인에게 엽니다.
 
-| 항목 | 무료 | 유료 |
+| 항목 | 기간·범위 | 누가 |
 |---|---|---|
-| 장기 그래프, 구간 가동률 | 7일 | 7일, 30일, 1년 |
-| 하루 최고·가동률 | 7일 | 7일, 30일, 1년 |
-| 버전·MOTD 기록 (종류마다 최근 10개까지 표시) | 7일 | 365일 |
-| 요일별 최고 | 7일 | 28일 |
-| 시간대 히트맵 | 계산 안 함 | 28일 |
-| 장애 목록 | 7일 | 30일 |
-| 분석 (순위 추이, 업데이트 효과, 성적표) | 계산 안 함 | 있음 |
-| 홍보 배너 스타일 | 기본만 | 기본, dark, light, accent |
-| 소개 배너 이미지 | 없음 | 있음 |
-| 디스코드 장애 알림 | 없음 | 있음 |
+| 장기 그래프, 구간 가동률 | 7일, 30일, 1년 | 모두 |
+| 하루 최고·가동률 | 7일, 30일, 1년 | 모두 |
+| 버전·MOTD 기록 (종류마다 최근 10개까지 표시) | 365일 | 모두 |
+| 요일별 최고, 시간대 히트맵 | 28일 | 모두 |
+| 장애 목록 (최근 10건까지 표시, 더 있으면 전체 건수를 적음) | 30일 | 모두 |
+| 홍보 배너 스타일 | 기본, dark, light, accent | 모두 |
+| 소개글, 링크, 소개 배너 이미지 | - | 주인이 올리고 모두가 봄 |
+| 디스코드 장애 알림 | - | 주인만 |
+| 성적표 (주간·월간 비교) | 지난달 1일부터 | 주인만 |
+| 순위 추이, 업데이트 효과 | 1년 | 숨김 |
 
-- 순위, 요약 타일, 24시간 그래프, 응답 시간 그래프는 모든 서버가 같습니다.
-- 무료 서버에는 유료 데이터를 아예 계산하지 않고 보내지도 않습니다 (`analytics` 가 null).
-- 관련 상수는 `SiteCache` 의 `FREE_DAYS = 7`, `PREMIUM_DAYS = 365`, `HEAT_FREE_DAYS = 7`, `HEAT_PREMIUM_DAYS = 28`, `OUTAGE_SCAN_DAYS = 30` 등입니다.
-- 유료가 끝나도 배너는 지우지 않고 화면에서만 숨깁니다.
+- 관련 상수는 `SiteCache` 의 `RECORD_DAYS = 365`, `HEAT_DAYS = 28`, `OUTAGE_SCAN_DAYS = 30` 등입니다.
+- **성적표**(`ReportCard`)는 접속자가 줄어든 것까지 그대로 나오므로 공개 화면에 두지 않습니다. `/me/servers/{id}` 에서만 보이고, 주인인지는 `OwnerController` 가 확인합니다.
+- **순위 추이·업데이트 효과**(`ServerTrends`)는 온라인 서버가 적어 보여 줄 내용이 없어서 숨겨 두었습니다. `application.yml` 의 `mcsi.show-trends` 를 `true` 로 바꾸면 모든 서버 화면에 나옵니다. 숨긴 동안에는 계산하지 않습니다.
+- `servers.premium_until` 열은 남아 있지만 읽지도 쓰지도 않습니다.
 
 ---
 
@@ -304,17 +304,17 @@ SQL 은 `resources/db/migration/`, V6 만 `java/db/migration/` 에 있습니다.
 
 - 서버마다 주인은 한 명입니다. **다른 회원이 인증에 성공하면 이전 주인의 소개글, 링크, 배너, 알림이 모두 지워집니다** (CASCADE).
 - 같은 일이 일어나는 경우: 주인 스스로 해제, 관리자가 주인 해제, 주인 회원 탈퇴, 서버 완전 삭제.
-- 소개글(1000자)과 링크(3개, `https://` 만)는 무료 서버도 쓸 수 있습니다.
+- 소개글은 1000자, 링크는 3개까지이고 `https://` 만 받습니다.
 
 ### 배너 이미지
 
-- 유료 서버만 올릴 수 있습니다. 파일은 1MB 까지, png·jpeg·gif(첫 프레임)만 됩니다.
+- 인증한 주인만 올릴 수 있습니다. 파일은 1MB 까지, png·jpeg·gif(첫 프레임)만 됩니다.
 - 960×240 안으로 줄이고 늘 PNG 로 다시 저장합니다. 메타데이터는 빠집니다.
 - 이미지는 **DB의 `server_banners.png` 에 저장**됩니다. DB 백업에 함께 들어갑니다.
 
 ### 디스코드 장애 알림 (`alert`)
 
-- 유료 서버의 주인만 쓸 수 있습니다.
+- 인증한 주인만 쓸 수 있습니다. 숨긴 서버로는 보내지 않습니다.
 - 웹후크 주소는 `discord.com` / `discordapp.com` 의 웹후크 형식만 받고, 늘 `https://discord.com/api/webhooks/...` 로 다시 만듭니다. 다른 곳으로는 요청하지 않습니다.
 - 주소는 `MCSI_ALERT_KEY` 로 AES-256-GCM 암호화해 저장합니다. 화면에는 끝 4글자만 보입니다.
 
@@ -401,7 +401,7 @@ cd app
 
 `app/src/test/` 아래, 패키지는 본 코드와 같습니다.
 
-- **통합 테스트** (Spring + Testcontainers): `McsiApplicationTests`, `CollectorIntegrationTest`, `WebIntegrationTest`, `PromoIntegrationTest`, `AddAndAdminIntegrationTest`, `MemberIntegrationTest`, `OwnerIntegrationTest`, `AlertIntegrationTest`
+- **통합 테스트** (Spring + Testcontainers): `McsiApplicationTests`, `CollectorIntegrationTest`, `WebIntegrationTest`, `TrendsIntegrationTest`, `PromoIntegrationTest`, `AddAndAdminIntegrationTest`, `MemberIntegrationTest`, `OwnerIntegrationTest`, `AlertIntegrationTest`
 - **단위 테스트** (Docker 불필요): 핑, 주소 차단, 입력 검사, MOTD 변환, 통계 계산, 배너, 암호화 등
 - `TestcontainersConfig` 가 컨테이너 하나를 띄우고, Spring 컨텍스트마다 새 DB(`mcsi_test_N`)를 만듭니다.
 - `src/test/resources/application.properties` 가 수집기를 끄고(`mcsi.collector.enabled=false`) 루프백을 허용합니다.
@@ -429,22 +429,18 @@ cd app
     <h2>장기 기록</h2>
     <div class="seg range-buttons" role="group" aria-label="기간">
       <button type="button" th:each="r, it : ${term.ranges}" th:classappend="${it.first} ? 'active'"
-              th:disabled="${r.locked}" th:attr="data-range=${r.key},aria-pressed=${it.first}"
-              th:text="${r.locked ? r.label + ' (유료)' : r.label}">7일</button>
+              th:attr="data-range=${r.key},aria-pressed=${it.first}" th:text="${r.label}">7일</button>
     </div>
   </div>
-  <th:block th:each="r, it : ${term.ranges}" th:unless="${r.locked}">
-    <div th:attr="data-range-panel=${r.key}" th:hidden="${!it.first}">
-      <canvas data-chart-type="series" role="img" th:attr="data-chart=${r.chartJson},aria-label=..."></canvas>
-    </div>
-  </th:block>
+  <div th:each="r, it : ${term.ranges}" th:attr="data-range-panel=${r.key}" th:hidden="${!it.first}">
+    <canvas data-chart-type="series" role="img" th:attr="data-chart=${r.chartJson},aria-label=..."></canvas>
+  </div>
 </div>
 ```
 
 - 누르면 같은 `.panel` 안에서 맞는 `[data-range-panel]` 만 보이고, `.active` 와 `aria-pressed` 가 바뀝니다.
 - 숨겨진 그래프는 크기가 0 이라 처음에는 그리지 않고, 보일 때 그립니다 (`dataset.drawn` 으로 한 번만).
 - 처리 코드는 `static/js/charts.js` 의 `.range-buttons` 부분입니다. 버튼과 패널은 같은 `.panel` 안에 있어야 합니다.
-- 무료 서버에서 잠긴 기간은 "(유료)"로 표시하고 버튼을 비활성화합니다.
 - 그래프에는 늘 `role="img"` 와 `aria-label` 을 붙입니다.
 
 정확한 마크업은 `templates/server.html` 의 기존 블록을 복사해서 쓰세요.

@@ -1,13 +1,13 @@
 <!DOCTYPE html>
 <html lang="ko" xmlns:th="http://www.thymeleaf.org"
-      th:replace="~{fragments/layout :: page(title='서버 소개 관리 - Minecraft Server Info', noindex=true, content=~{::main}, charts=false)}">
-<head><title>서버 소개 관리 - Minecraft Server Info</title></head>
+      th:replace="~{fragments/layout :: page(title='서버 관리 - Minecraft Server Info', noindex=true, content=~{::main}, charts=false)}">
+<head><title>서버 관리 - Minecraft Server Info</title></head>
 <body>
 <!--/* 주인만 들어온다 (OwnerController). 사용자가 쓴 값은 모두 th:text / th:value 로만 넣는다 */-->
 <main class="narrow-page" th:with="t=${target}, banner=${intro.banner}">
     <div class="page-head">
         <div>
-            <h1 class="page-title" th:text="|${t.name} 소개 관리|">서버 소개 관리</h1>
+            <h1 class="page-title" th:text="|${t.name} 관리|">서버 관리</h1>
             <p class="page-sub"><a th:href="@{/server/{n}(n=${t.name})}">서버 화면 보기</a>
                 · <span th:text="|${@fmt.time(intro.verifiedAt)} 인증|">인증</span></p>
         </div>
@@ -15,6 +15,33 @@
 
     <div class="alert alert-success notice" role="status" th:if="${message}" th:text="${message}">저장</div>
     <div class="alert alert-danger notice" role="alert" th:if="${error}" th:text="${error}">오류</div>
+
+    <!--/* 성적표: 접속자가 줄어든 것까지 그대로 나오므로 공개 화면에는 두지 않는다 */-->
+    <section class="panel mb-section" id="reports">
+        <div class="panel-head">
+            <h2>성적표</h2>
+            <span class="panel-note">서버 주인에게만 보입니다</span>
+        </div>
+        <th:block th:each="r, it : ${reports}" th:with="hid=|report-${r.key}|">
+            <h3 class="sub-head" th:id="${hid}" th:text="${r.label}">주간</h3>
+            <p class="sub-note" th:text="${r.note}">지난 주 · 이번 주</p>
+            <table class="table data-table report-table" th:classappend="${it.last} ? 'mb-0'" th:attr="aria-labelledby=${hid}">
+                <thead>
+                <tr><th>항목</th><th th:text="${r.previousLabel}">지난 주</th>
+                    <th th:text="${r.currentLabel}">이번 주</th><th>변화</th></tr>
+                </thead>
+                <tbody>
+                <tr th:each="c : ${r.rows}">
+                    <td th:text="${c.label}">평균 접속자</td>
+                    <td class="num" th:text="${c.before}">-</td>
+                    <td class="num" th:text="${c.after}">-</td>
+                    <td class="num"><span class="chg" th:classappend="${c.css}" th:text="${c.change}">-</span></td>
+                </tr>
+                </tbody>
+            </table>
+        </th:block>
+        <p class="mb-0" th:if="${reports.isEmpty()}">아직 기록이 없습니다.</p>
+    </section>
 
     <section class="panel mb-section">
         <div class="panel-head"><h2>소개글·링크</h2></div>
@@ -42,11 +69,10 @@
     </section>
 
     <section class="panel mb-section">
-        <div class="panel-head"><h2>배너 <span class="chip ms-1">유료</span></h2></div>
+        <div class="panel-head"><h2>배너</h2></div>
         <img th:if="${banner != null}" class="server-banner" th:src="@{/banner-image/{b}.png(b=${banner.id})}"
              th:width="${banner.width}" th:height="${banner.height}" alt="지금 배너">
-        <p th:if="${banner != null and !t.premium}" class="form-notes">유료 기간이 끝나 서버 화면에는 보이지 않습니다.</p>
-        <form th:if="${t.premium}" th:action="@{/me/servers/{id}/banner(id=${t.id})}" method="post"
+        <form th:action="@{/me/servers/{id}/banner(id=${t.id})}" method="post"
               enctype="multipart/form-data" class="mb-3">
             <div class="mb-2">
                 <label for="banner" class="form-label" th:text="${banner == null ? '배너 올리기' : '배너 바꾸기'}">배너 올리기</label>
@@ -56,47 +82,42 @@
             </div>
             <button type="submit" class="btn btn-primary">올리기</button>
         </form>
-        <p th:unless="${t.premium}">배너는 유료 서버만 올릴 수 있습니다. <a th:href="@{/premium}">유료 서버 안내 보기</a></p>
         <form th:if="${banner != null}" th:action="@{/me/servers/{id}/banner/delete(id=${t.id})}" method="post">
             <button type="submit" class="btn btn-sm btn-outline-danger">배너 지우기</button>
         </form>
     </section>
 
     <section class="panel mb-section" id="alerts" th:with="al=${alerts}">
-        <div class="panel-head"><h2>디스코드 장애 알림 <span class="chip ms-1">유료</span></h2></div>
+        <div class="panel-head"><h2>디스코드 장애 알림</h2></div>
         <p class="form-notes">서버가 두 번 연속(약 2분) 응답하지 않으면 한 번, 다시 연결되면 한 번 디스코드 채널로 알려 드립니다.</p>
         <p th:unless="${al.available}">디스코드 알림은 준비 중입니다.</p>
         <th:block th:if="${al.available}">
             <dl class="facts mb-3" th:if="${al.saved}">
                 <div><dt>웹후크</dt><dd th:text="|…${al.hint}|">…abcd</dd></div>
                 <div><dt>상태</dt>
-                    <dd th:if="${!t.premium}">유료 기간이 끝나 보내지 않습니다</dd>
-                    <dd th:if="${t.premium and al.active}"><span class="chip chip-ok">켜짐</span></dd>
-                    <dd th:if="${t.premium and al.gone}"><span class="chip chip-bad">멈춤</span>
+                    <dd th:if="${al.active}"><span class="chip chip-ok">켜짐</span></dd>
+                    <dd th:if="${al.gone}"><span class="chip chip-bad">멈춤</span>
                         디스코드에서 웹후크가 지워졌습니다. 새 주소를 넣어 주세요.</dd>
-                    <dd th:if="${t.premium and al.keyChanged}"><span class="chip chip-bad">멈춤</span>
+                    <dd th:if="${al.keyChanged}"><span class="chip chip-bad">멈춤</span>
                         저장된 주소를 읽을 수 없습니다. 주소를 다시 넣어 주세요.</dd>
                 </div>
                 <div th:if="${al.lastResult != null}"><dt>마지막 전송</dt>
                     <dd th:text="|${@fmt.minute(al.lastSentAt)} · ${al.lastResult}|">-</dd></div>
             </dl>
-            <th:block th:if="${t.premium}">
-                <form th:action="@{/me/servers/{id}/alerts(id=${t.id})}" method="post" class="mb-3">
-                    <div class="mb-2">
-                        <label for="webhook" class="form-label" th:text="${al.saved ? '새 웹후크 주소' : '웹후크 주소'}">웹후크 주소</label>
-                        <input type="url" class="form-control" id="webhook" name="webhook" maxlength="300" required
-                               autocomplete="off" placeholder="https://discord.com/api/webhooks/..."
-                               aria-describedby="webhook-help">
-                        <div class="form-text" id="webhook-help">디스코드 채널 설정 &gt; 연동 &gt; 웹후크에서 만든 주소. 저장하면 끝 4글자만 보입니다.</div>
-                    </div>
-                    <button type="submit" class="btn btn-primary">저장</button>
-                </form>
-                <form th:if="${al.active}" th:action="@{/me/servers/{id}/alerts/test(id=${t.id})}" method="post"
-                      class="d-inline">
-                    <button type="submit" class="btn btn-sm btn-outline-primary">테스트 보내기</button>
-                </form>
-            </th:block>
-            <p th:unless="${t.premium}">디스코드 알림은 유료 서버만 쓸 수 있습니다. <a th:href="@{/premium}">유료 서버 안내 보기</a></p>
+            <form th:action="@{/me/servers/{id}/alerts(id=${t.id})}" method="post" class="mb-3">
+                <div class="mb-2">
+                    <label for="webhook" class="form-label" th:text="${al.saved ? '새 웹후크 주소' : '웹후크 주소'}">웹후크 주소</label>
+                    <input type="url" class="form-control" id="webhook" name="webhook" maxlength="300" required
+                           autocomplete="off" placeholder="https://discord.com/api/webhooks/..."
+                           aria-describedby="webhook-help">
+                    <div class="form-text" id="webhook-help">디스코드 채널 설정 &gt; 연동 &gt; 웹후크에서 만든 주소. 저장하면 끝 4글자만 보입니다.</div>
+                </div>
+                <button type="submit" class="btn btn-primary">저장</button>
+            </form>
+            <form th:if="${al.active}" th:action="@{/me/servers/{id}/alerts/test(id=${t.id})}" method="post"
+                  class="d-inline">
+                <button type="submit" class="btn btn-sm btn-outline-primary">테스트 보내기</button>
+            </form>
             <form th:if="${al.saved}" th:action="@{/me/servers/{id}/alerts/delete(id=${t.id})}" method="post"
                   class="d-inline">
                 <button type="submit" class="btn btn-sm btn-outline-danger">알림 끄기</button>

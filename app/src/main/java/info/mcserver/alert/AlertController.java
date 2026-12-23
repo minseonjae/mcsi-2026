@@ -14,7 +14,7 @@ import info.mcserver.owner.OwnerService;
 import info.mcserver.owner.Rejected;
 
 /**
- * 디스코드 알림 설정 (서버 소개 관리 화면의 한 칸). 회원 로그인 필요, 주인이 아니면 404.
+ * 디스코드 알림 설정 (서버 관리 화면의 한 칸). 회원 로그인 필요, 주인이 아니면 404.
  * 처리한 뒤에는 관리 화면으로 돌아간다. 입력한 주소는 오류가 나도 화면에 다시 넣지 않는다 (토큰이 들어 있음).
  */
 @Controller

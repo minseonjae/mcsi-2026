@@ -37,7 +37,7 @@ import info.mcserver.owner.Rejected;
 import info.mcserver.web.SiteQueries;
 
 /**
- * 디스코드 장애 알림 (유료 서버, 인증된 주인이 설정).
+ * 디스코드 장애 알림 (인증된 주인이 설정).
  *
  * <p>장애는 서버 화면의 장애 기록과 같게 "연속 {@value SiteQueries#OUTAGE_MIN_CHECKS}회 이상 오프라인"이다.
  * 수집 회차가 저장된 뒤 1분 기록(snapshots)을 보고, 장애가 시작되면 한 번, 그 장애가 끝나면 한 번 보낸다.
@@ -46,7 +46,7 @@ import info.mcserver.web.SiteQueries;
  *
  * <p>모든 처리는 수집과 다른 스레드 하나에서 차례로 하고, 보내기는 서버마다 가상 스레드로 동시에 한다.
  * 그래서 디스코드가 느리거나 실패해도 수집 회차는 기다리지도 실패하지도 않는다.
- * 유료 기간이 끝난 서버, 디스코드에서 지워진 웹후크(404)로는 보내지 않는다.
+ * 숨긴(삭제한) 서버, 디스코드에서 지워진 웹후크(404)로는 보내지 않는다.
  */
 @Service
 public class AlertService {
@@ -104,7 +104,7 @@ public class AlertService {
     public void save(long memberId, long serverId, String rawUrl) throws Rejected {
         requireAvailable();
         DiscordWebhook hook = DiscordWebhook.parse(rawUrl);
-        requirePremium(memberId, serverId);
+        ownedTarget(memberId, serverId);
         byte[] enc = crypto.encrypt(serverId, hook.url());
         tx.executeWithoutResult(status -> {
             lockAsOwner(memberId, serverId);
@@ -146,7 +146,7 @@ public class AlertService {
     /** 테스트 메시지를 지금 보내고 결과 문구를 돌려준다 */
     public String sendTest(long memberId, long serverId) throws Rejected {
         requireAvailable();
-        Target target = requirePremium(memberId, serverId);
+        Target target = ownedTarget(memberId, serverId);
         AlertRow row = row(serverId).orElseThrow(() -> new Rejected("먼저 웹후크 주소를 저장해 주세요."));
         if (row.stopped() != null) {
             throw new Rejected("알림이 멈춰 있습니다. 새 웹후크 주소를 넣어 주세요.");
@@ -191,22 +191,19 @@ public class AlertService {
 
     /** 알림 대상 서버마다 장애 시작·끝을 확인하고 보낸다. 한 번에 하나만 돈다 (worker 스레드) */
     void process() {
-        Instant now = clock.instant();
-        // 유료가 끝났거나 숨긴 서버는 진행 중인 장애 표시를 지운다 (나중에 다시 유료가 됐을 때 지난 장애의 복구 알림이 가지 않게)
+        // 숨긴 서버는 진행 중인 장애 표시를 지운다 (나중에 복구했을 때 지난 장애의 복구 알림이 가지 않게)
         jdbc.sql("""
                 UPDATE server_alerts a JOIN servers s ON s.id = a.server_id
                 SET a.alerted_down_at = NULL
-                WHERE a.alerted_down_at IS NOT NULL
-                  AND (s.premium_until IS NULL OR s.premium_until <= :now OR s.deleted_at IS NOT NULL)
+                WHERE a.alerted_down_at IS NOT NULL AND s.deleted_at IS NOT NULL
                 """)
-                .param("now", toDb(now)).update();
+                .update();
 
         List<ActiveRow> rows = jdbc.sql("""
                 SELECT a.server_id, a.webhook_enc, a.alerted_down_at, s.name, s.host, s.port
                 FROM server_alerts a JOIN servers s ON s.id = a.server_id
-                WHERE a.disabled_at IS NULL AND s.deleted_at IS NULL AND s.premium_until > :now
+                WHERE a.disabled_at IS NULL AND s.deleted_at IS NULL
                 """)
-                .param("now", toDb(now))
                 .query((rs, n) -> new ActiveRow(
                         new Target(rs.getLong("server_id"), nfc(rs.getString("name")), rs.getString("host"),
                                 rs.getInt("port")),
@@ -356,23 +353,17 @@ public class AlertService {
         }
     }
 
-    /** 이 회원이 주인인 유료 서버. 주인이 아니면 404, 유료가 아니면 거절 */
-    private Target requirePremium(long memberId, long serverId) throws Rejected {
-        Optional<OwnedRow> owned = jdbc.sql("""
-                SELECT s.id, s.name, s.host, s.port, s.premium_until > :now AS premium
+    /** 이 회원이 주인인 서버. 주인이 아니면 404 */
+    private Target ownedTarget(long memberId, long serverId) {
+        return jdbc.sql("""
+                SELECT s.id, s.name, s.host, s.port
                 FROM server_owners o JOIN servers s ON s.id = o.server_id
                 WHERE o.server_id = :s AND o.user_id = :u AND s.deleted_at IS NULL
                 """)
-                .param("s", serverId).param("u", memberId).param("now", toDb(clock.instant()))
-                .query((rs, n) -> new OwnedRow(
-                        new Target(rs.getLong("id"), nfc(rs.getString("name")), rs.getString("host"), rs.getInt("port")),
-                        rs.getBoolean("premium")))
-                .optional();
-        OwnedRow row = owned.orElseThrow(NotOwner::new);
-        if (!row.premium()) {
-            throw new Rejected("디스코드 알림은 유료 서버만 쓸 수 있습니다.");
-        }
-        return row.target();
+                .param("s", serverId).param("u", memberId)
+                .query((rs, n) -> new Target(rs.getLong("id"), nfc(rs.getString("name")), rs.getString("host"),
+                        rs.getInt("port")))
+                .optional().orElseThrow(NotOwner::new);
     }
 
     /** 트랜잭션 안에서: 이 회원이 주인인지 확인하고 주인 줄을 잠근다 */
@@ -446,9 +437,6 @@ public class AlertService {
     }
 
     private record ActiveRow(Target target, byte[] enc, Instant alertedDownAt) {
-    }
-
-    private record OwnedRow(Target target, boolean premium) {
     }
 
     private record Snap(Instant at, boolean online) {

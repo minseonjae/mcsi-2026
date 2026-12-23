@@ -37,7 +37,7 @@ public class SiteQueries {
                 SELECT s.id, s.name, s.host, s.port, s.banned,
                        st.online, st.players, st.max_players, st.ping_ms, st.version, st.protocol, st.motd,
                        st.favicon IS NOT NULL AS has_favicon, st.srv_used,
-                       st.last_checked_at, st.last_online_at, st.peak_players, st.peak_at, s.premium_until
+                       st.last_checked_at, st.last_online_at, st.peak_players, st.peak_at
                 FROM servers s
                 LEFT JOIN server_status st ON st.server_id = s.id
                 WHERE s.deleted_at IS NULL
@@ -51,8 +51,7 @@ public class SiteQueries {
                         rs.getString("version"), intOrNull(rs, "protocol"), rs.getString("motd"),
                         rs.getBoolean("has_favicon"), rs.getBoolean("srv_used"),
                         time(rs, "last_checked_at"), time(rs, "last_online_at"),
-                        peak(rs.getInt("peak_players"), time(rs, "peak_at")),
-                        time(rs, "premium_until")))
+                        peak(rs.getInt("peak_players"), time(rs, "peak_at"))))
                 .list();
     }
 
@@ -337,7 +336,7 @@ public class SiteQueries {
     public record StatusRow(long id, String name, String host, int port, boolean banned,
                             boolean online, Integer players, Integer maxPlayers, Integer pingMs,
                             String version, Integer protocol, String motd, boolean hasFavicon, boolean srvUsed,
-                            Instant lastCheckedAt, Instant lastOnlineAt, Peak allTimePeak, Instant premiumUntil) {
+                            Instant lastCheckedAt, Instant lastOnlineAt, Peak allTimePeak) {
     }
 
     public record Peak(int players, Instant at) {

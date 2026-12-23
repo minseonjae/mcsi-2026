@@ -122,7 +122,7 @@ class AlertIntegrationTest {
         a = members.login("google", "alert-a");
         b = members.login("google", "alert-b");
         own(a, leaf);
-        setPremium(leaf, true);
+        cache.refresh();
     }
 
     @AfterEach
@@ -161,6 +161,7 @@ class AlertIntegrationTest {
                 .andExpect(content().string(containsString("…WXYZ")))
                 .andExpect(content().string(containsString("켜짐")))
                 .andExpect(content().string(containsString("테스트 보내기")))
+                .andExpect(content().string(containsString("알림 끄기</button>")))
                 .andExpect(content().string(not(containsString(DiscordWebhookTest.TOKEN))))
                 .andExpect(content().string(not(containsString(DiscordWebhookTest.ID))));
 
@@ -182,6 +183,7 @@ class AlertIntegrationTest {
                 .isEqualTo("GONE");
         mvc.perform(get("/me/servers/{id}", leaf).with(as(a)))
                 .andExpect(content().string(containsString("디스코드에서 웹후크가 지워졌습니다")))
+                .andExpect(content().string(containsString("알림 끄기</button>"))) // 멈춘 알림도 끌 수 있다
                 .andExpect(content().string(not(containsString("테스트 보내기"))));
         mvc.perform(post("/me/servers/{id}/alerts/test", leaf).with(as(a)).with(csrf()))
                 .andExpect(flash().attribute("error", containsString("알림이 멈춰 있습니다")));
@@ -205,7 +207,7 @@ class AlertIntegrationTest {
     }
 
     @Test
-    void onlyDiscordWebhooksOnPremiumServersByTheOwner() throws Exception {
+    void onlyDiscordWebhooksByTheOwner() throws Exception {
         for (String bad : List.of("http://127.0.0.1:8080/hook", "https://discord.com.evil.kr/api/webhooks/1/2",
                 "https://discord.com/api/webhooks/" + DiscordWebhookTest.ID + "/" + DiscordWebhookTest.TOKEN + "?x=1",
                 "", "javascript:alert(1)")) {
@@ -228,25 +230,6 @@ class AlertIntegrationTest {
                     .andExpect(status().isForbidden());
         }
         assertThat(count("SELECT COUNT(*) FROM server_alerts")).isZero();
-
-        // 무료 서버
-        setPremium(leaf, false);
-        mvc.perform(post("/me/servers/{id}/alerts", leaf).param("webhook", URL).with(as(a)).with(csrf()))
-                .andExpect(flash().attribute("error", containsString("유료 서버만")));
-        assertThat(count("SELECT COUNT(*) FROM server_alerts")).isZero();
-        mvc.perform(get("/me/servers/{id}", leaf).with(as(a)))
-                .andExpect(content().string(containsString("디스코드 알림은 유료 서버만 쓸 수 있습니다")))
-                .andExpect(content().string(not(containsString("name=\"webhook\""))));
-
-        // 유료가 끝나면 저장된 설정은 남지만 보내지 않는다고 알리고, 끌 수는 있다
-        setPremium(leaf, true);
-        alerts.save(a.id(), leaf, URL);
-        setPremium(leaf, false);
-        mvc.perform(post("/me/servers/{id}/alerts/test", leaf).with(as(a)).with(csrf()))
-                .andExpect(flash().attribute("error", containsString("유료 서버만")));
-        mvc.perform(get("/me/servers/{id}", leaf).with(as(a)))
-                .andExpect(content().string(containsString("유료 기간이 끝나 보내지 않습니다")))
-                .andExpect(content().string(containsString("알림 끄기")));
         assertThat(DISCORD.requests()).isEmpty();
     }
 
@@ -330,21 +313,21 @@ class AlertIntegrationTest {
     }
 
     @Test
-    void expiredPremiumStopsAlertsAndForgetsTheOutage() throws Exception {
+    void hiddenServerStopsAlertsAndForgetsTheOutage() throws Exception {
         alerts.save(a.id(), leaf, URL);
         round(false);
         round(false);
         assertThat(DISCORD.requests()).hasSize(1);
 
-        setPremium(leaf, false);
+        setHidden(leaf, true);
         round(true);    // 복구 알림 없음
         round(false);
         round(false);   // 새 장애 알림도 없음
         round(true);
         assertThat(DISCORD.requests()).hasSize(1);
 
-        // 다시 유료가 돼도 지난 장애의 복구 알림은 가지 않는다
-        setPremium(leaf, true);
+        // 숨김을 풀어도 지난 장애의 복구 알림은 가지 않는다
+        setHidden(leaf, false);
         round(true);
         assertThat(DISCORD.requests()).hasSize(1);
         round(false);
@@ -423,27 +406,28 @@ class AlertIntegrationTest {
     void settingsRenderForEveryKindOfServer() throws Exception {
         long offline = addServer("offsrv", 7, false);
         long banned = addServer("bansrv", 5, true);
-        long free = addServer("freesrv", 6, false);
+        long quiet = addServer("quietsrv", 6, false); // 알림을 켜지 않은 서버
         collector.collectOnce();
         alerts.awaitIdle();
         long fresh = addServer("newsrv", 2, false); // 아직 한 번도 확인 안 됨
-        for (long id : new long[] {offline, banned, free, fresh}) {
+        for (long id : new long[] {offline, banned, quiet, fresh}) {
             own(a, id);
         }
         for (long id : new long[] {offline, banned, fresh}) {
-            setPremium(id, true);
             alerts.save(a.id(), id, URL);
         }
         round(false);
-        for (long id : new long[] {leaf, offline, banned, free, fresh}) {
+        cache.refresh();
+        for (long id : new long[] {leaf, offline, banned, quiet, fresh}) {
             mvc.perform(get("/me/servers/{id}", id).with(as(a))).andExpect(status().isOk())
                     .andExpect(content().string(containsString("디스코드 장애 알림")));
         }
-        for (String name : List.of("leaf", "offsrv", "bansrv", "freesrv", "newsrv")) {
+        for (String name : List.of("leaf", "offsrv", "bansrv", "quietsrv", "newsrv")) {
             mvc.perform(get("/server/{n}", name)).andExpect(status().isOk());
         }
-        // 유료인 오프라인 서버(순위 밴 서버 포함)는 알림을 받는다
-        assertThat(String.join("\n", DISCORD.contents(json))).contains("**offsrv**").contains("**bansrv**");
+        // 알림을 켠 오프라인 서버(순위 밴 서버 포함)는 알림을 받고, 켜지 않은 서버는 받지 않는다
+        assertThat(String.join("\n", DISCORD.contents(json))).contains("**offsrv**").contains("**bansrv**")
+                .doesNotContain("**quietsrv**");
         // 숨긴 서버로는 보내지 않는다
         jdbc.sql("UPDATE servers SET deleted_at = NOW() WHERE id IN (:ids)").param("ids", List.of(offline, fresh))
                 .update();
@@ -487,11 +471,10 @@ class AlertIntegrationTest {
         return jdbc.sql("SELECT id FROM servers WHERE name = :name").param("name", name).query(Long.class).single();
     }
 
-    /** 유료 기간은 테스트 시계 기준 (켜면 한 달 뒤까지, 끄면 하루 전에 끝남) */
-    private void setPremium(long id, boolean on) {
-        Instant until = on ? clock.instant().plus(Duration.ofDays(30)) : clock.instant().minus(Duration.ofDays(1));
-        jdbc.sql("UPDATE servers SET premium_until = :t WHERE id = :id")
-                .param("t", LocalDateTime.ofInstant(until, ZoneOffset.UTC)).param("id", id).update();
+    /** 관리자 화면의 삭제(숨김)·복구와 같은 상태 */
+    private void setHidden(long id, boolean hidden) {
+        jdbc.sql("UPDATE servers SET deleted_at = " + (hidden ? "NOW()" : "NULL") + " WHERE id = :id")
+                .param("id", id).update();
         cache.refresh();
     }
 

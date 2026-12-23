@@ -23,20 +23,13 @@ class PromoBannerTest {
     // ---------------------------------------------------------------- 스타일
 
     @Test
-    void freeServersAlwaysGetTheDefaultStyle() {
-        assertThat(Style.of("dark", false)).isEqualTo(Style.DEFAULT);
-        assertThat(Style.of("accent", false)).isEqualTo(Style.DEFAULT);
-        assertThat(Style.of(null, false)).isEqualTo(Style.DEFAULT);
-    }
-
-    @Test
-    void premiumServersPickAStyleAndUnknownFallsBackToDefault() {
-        assertThat(Style.of("dark", true)).isEqualTo(Style.DARK);
-        assertThat(Style.of(" Light ", true)).isEqualTo(Style.LIGHT);
-        assertThat(Style.of("ACCENT", true)).isEqualTo(Style.ACCENT);
-        assertThat(Style.of("rainbow", true)).isEqualTo(Style.DEFAULT);
-        assertThat(Style.of("", true)).isEqualTo(Style.DEFAULT);
-        assertThat(Style.of(null, true)).isEqualTo(Style.DEFAULT);
+    void unknownStyleFallsBackToDefault() {
+        assertThat(Style.of("dark")).isEqualTo(Style.DARK);
+        assertThat(Style.of(" Light ")).isEqualTo(Style.LIGHT);
+        assertThat(Style.of("ACCENT")).isEqualTo(Style.ACCENT);
+        assertThat(Style.of("rainbow")).isEqualTo(Style.DEFAULT);
+        assertThat(Style.of("")).isEqualTo(Style.DEFAULT);
+        assertThat(Style.of(null)).isEqualTo(Style.DEFAULT);
     }
 
     // ---------------------------------------------------------------- 그리기
@@ -102,15 +95,12 @@ class PromoBannerTest {
     // ---------------------------------------------------------------- 붙여넣기 코드
 
     @Test
-    void freeServerGetsOnlyTheDefaultOptionAndPremiumGetsAll() {
-        var free = PromoBanner.options(server("풀잎", true, true, 769, "Paper", false));
-        assertThat(free).extracting(PromoBanner.Option::key).containsExactly("default");
-        assertThat(free.get(0).image()).isEqualTo("/banner/%ED%92%80%EC%9E%8E.png");
-
-        var premium = PromoBanner.options(premium(server("풀잎", true, true, 769, "Paper", false)));
-        assertThat(premium).extracting(PromoBanner.Option::key).containsExactly("default", "dark", "light", "accent");
-        assertThat(premium.get(1).image()).isEqualTo("/banner/%ED%92%80%EC%9E%8E.png?style=dark");
-        assertThat(premium.get(1).snippets()).extracting(PromoBanner.Snippet::key)
+    void everyServerGetsEveryStyle() {
+        var options = PromoBanner.options(server("풀잎", true, true, 769, "Paper", false));
+        assertThat(options).extracting(PromoBanner.Option::key).containsExactly("default", "dark", "light", "accent");
+        assertThat(options.get(0).image()).isEqualTo("/banner/%ED%92%80%EC%9E%8E.png"); // 기본은 ?style 없이
+        assertThat(options.get(1).image()).isEqualTo("/banner/%ED%92%80%EC%9E%8E.png?style=dark");
+        assertThat(options.get(1).snippets()).extracting(PromoBanner.Snippet::key)
                 .containsExactly("html", "bbcode", "markdown");
     }
 
@@ -155,13 +145,6 @@ class PromoBannerTest {
                 checked, online, online ? 1234 : null, online ? 2000 : null, online ? 30 : null,
                 version, protocol, "", favicon, false,
                 checked ? T0 : null, online ? T0 : null, null, null, null,
-                null, null, 0, false, null);
-    }
-
-    private static ServerView premium(ServerView s) {
-        return new ServerView(s.id(), s.name(), s.host(), s.port(), s.banned(), s.checked(), s.online(), s.players(),
-                s.maxPlayers(), s.pingMs(), s.version(), s.protocol(), s.motdHtml(), s.hasFavicon(), s.srvUsed(),
-                s.lastCheckedAt(), s.lastOnlineAt(), s.allTimePeak(), s.todayPeak(), s.yesterdayPeak(), s.uptime(),
-                s.peakChange(), s.share(), true, Instant.parse("2099-01-01T00:00:00Z"));
+                null, null, 0);
     }
 }

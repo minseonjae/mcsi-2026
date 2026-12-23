@@ -12,10 +12,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -299,28 +295,13 @@ class AddAndAdminIntegrationTest {
     }
 
     @Test
-    void adminSetsAndClearsPremium() throws Exception {
-        long id = insertServer("유료서버", "211.234.10.3", 25565);
+    void adminHasNoPaidPeriodControls() throws Exception {
+        long id = insertServer("아무서버", "211.234.10.3", 25565);
         assertThat(login("correct-horse-battery").statusCode()).isEqualTo(302);
-        ZoneId seoul = ZoneId.of("Asia/Seoul");
-        LocalDate until = LocalDate.now(seoul).plusDays(30);
-
-        assertThat(adminPostAndShow("/admin/servers/" + id + "/premium", Map.of("until", until.toString())))
-                .contains("유료 기간을").contains(until.toString());
-        LocalDateTime stored = jdbc.sql("SELECT premium_until FROM servers WHERE id = :id").param("id", id)
-                .query(LocalDateTime.class).single();
-        // 그날 끝(한국 시각)까지, DB 에는 UTC 로
-        assertThat(stored.atOffset(ZoneOffset.UTC).atZoneSameInstant(seoul).toLocalDate()).isEqualTo(until);
-
-        // 지난 날짜와 이상한 값은 받지 않고 그대로 둔다
-        assertThat(adminPostAndShow("/admin/servers/" + id + "/premium", Map.of("until", "2020-01-01")))
-                .contains("오늘부터");
-        assertThat(adminPostAndShow("/admin/servers/" + id + "/premium", Map.of("until", "내일")))
-                .contains("날짜 형식");
-        assertThat(jdbc.sql("SELECT premium_until FROM servers WHERE id = :id").param("id", id)
-                .query(LocalDateTime.class).single()).isEqualTo(stored);
-
-        assertThat(adminPostAndShow("/admin/servers/" + id + "/premium", Map.of("until", ""))).contains("유료 기간을 해제했습니다");
+        String admin = get("/admin").body();
+        assertThat(admin).contains("아무서버").doesNotContain("유료").doesNotContain("type=\"date\"");
+        assertThat(post("/admin/servers/" + id + "/premium",
+                Map.of("until", "2099-01-01", "_csrf", csrfFrom(admin))).statusCode()).isEqualTo(404);
         assertThat(jdbc.sql("SELECT premium_until IS NULL FROM servers WHERE id = :id").param("id", id)
                 .query(Boolean.class).single()).isTrue();
     }

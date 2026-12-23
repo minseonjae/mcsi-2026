@@ -37,7 +37,7 @@ import info.mcserver.ping.MinecraftPinger;
 
 /**
  * 홍보 배너 (/banner/{이름}.png). 다른 사이트·카페 글에 붙이는 468x60 PNG 로, 아이콘·이름·주소·상태·접속자·버전을 그린다.
- * 무료 서버는 기본 스타일만, 유료 서버는 스타일을 고를 수 있다.
+ * 스타일(색)은 네 가지 중에 고를 수 있다.
  *
  * <p>글꼴: 도커 이미지에는 나눔고딕코딩(fonts-nanum-coding)을 설치한다. 없으면 한글을 그릴 수 있는 다른 글꼴,
  * 그것도 없으면 자바 기본 글꼴(Dialog)을 쓴다. 웹 화면의 woff2 글꼴은 자바가 읽지 못해서 따로 둔다.
@@ -62,7 +62,7 @@ public final class PromoBanner {
     private PromoBanner() {
     }
 
-    /** 배너 스타일. 무료 서버는 항상 DEFAULT */
+    /** 배너 스타일 */
     public enum Style {
         DEFAULT("default", "기본",
                 new Palette(c(0xffffff), c(0xffffff), c(0xe7eaef), c(0x111827), c(0x111827), c(0x5b6270),
@@ -95,9 +95,9 @@ public final class PromoBanner {
             return label;
         }
 
-        /** 요청한 스타일. 무료 서버이거나 모르는 값이면 기본 */
-        public static Style of(String requested, boolean premium) {
-            if (!premium || requested == null) {
+        /** 요청한 스타일. 없거나 모르는 값이면 기본 */
+        public static Style of(String requested) {
+            if (requested == null) {
                 return DEFAULT;
             }
             for (Style s : values()) {
@@ -124,10 +124,10 @@ public final class PromoBanner {
 
     // ---------------------------------------------------------------- 화면용 (붙여넣기 코드)
 
-    /** 서버 화면의 "홍보 배너" 칸. 무료 서버는 기본 스타일 하나, 유료 서버는 모든 스타일 */
+    /** 서버 화면의 "홍보 배너" 칸. 스타일마다 하나씩 */
     public static List<Option> options(ServerView server) {
         List<Option> out = new ArrayList<>();
-        for (Style style : server.premium() ? List.of(Style.values()) : List.of(Style.DEFAULT)) {
+        for (Style style : Style.values()) {
             String image = imagePath(server.name(), style);
             String alt = server.displayName() + " 정보";
             String page = SitemapController.SITE + PageController.serverPath(server.name());

@@ -38,11 +38,6 @@
         <a class="side-item" th:classappend="${nav == 'add'} ? 'active'" th:attr="aria-current=${nav == 'add'} ? 'page'"
            th:href="@{/add}" title="서버 추가">
             <svg th:replace="~{fragments/icons :: icon('add')}"></svg><span>서버 추가</span></a>
-        <div class="side-bottom">
-            <a class="side-item" th:classappend="${nav == 'premium'} ? 'active'" th:attr="aria-current=${nav == 'premium'} ? 'page'"
-               th:href="@{/premium}" title="유료 서버 안내">
-                <svg th:replace="~{fragments/icons :: icon('star')}"></svg><span>유료</span></a>
-        </div>
     </nav>
 
     <div class="main">

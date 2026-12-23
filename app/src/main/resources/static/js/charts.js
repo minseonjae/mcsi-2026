@@ -323,7 +323,7 @@
     var card = group.closest('.panel');
     group.addEventListener('click', function (e) {
       var btn = e.target.closest('button[data-range]');
-      if (!btn || btn.disabled) {
+      if (!btn) {
         return;
       }
       group.querySelectorAll('button[data-range]').forEach(function (b) {

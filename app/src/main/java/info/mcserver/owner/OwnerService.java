@@ -73,14 +73,11 @@ public class OwnerService {
     /** 삭제되지 않은 서버 */
     public Optional<Target> server(long serverId) {
         return jdbc.sql("""
-                SELECT id, name, host, port, premium_until FROM servers WHERE id = :id AND deleted_at IS NULL
+                SELECT id, name, host, port FROM servers WHERE id = :id AND deleted_at IS NULL
                 """)
                 .param("id", serverId)
-                .query((rs, n) -> {
-                    Instant until = fromDb(rs.getObject("premium_until", LocalDateTime.class));
-                    return new Target(rs.getLong("id"), nfc(rs.getString("name")), rs.getString("host"),
-                            rs.getInt("port"), until != null && until.isAfter(clock.instant()));
-                })
+                .query((rs, n) -> new Target(rs.getLong("id"), nfc(rs.getString("name")), rs.getString("host"),
+                        rs.getInt("port")))
                 .optional();
     }
 
@@ -269,14 +266,11 @@ public class OwnerService {
                 serverId, memberId, intro.length(), links.size());
     }
 
-    /** 배너 올리기 (유료 서버만). 이전 배너는 지우고 새 id 로 넣는다 */
+    /** 배너 올리기. 이전 배너는 지우고 새 id 로 넣는다 */
     public void saveBanner(long memberId, long serverId, byte[] data) throws Rejected {
-        Target server = server(serverId).orElseThrow(NotOwner::new);
-        if (!isOwner(memberId, serverId)) {
+        // 이미지를 처리하기 전에 먼저 주인인지 본다 (저장할 때 잠그고 다시 확인함)
+        if (server(serverId).isEmpty() || !isOwner(memberId, serverId)) {
             throw new NotOwner();
-        }
-        if (!server.premium()) {
-            throw new Rejected("배너는 유료 서버만 올릴 수 있습니다.");
         }
         BannerImage.Png png = processImage(data);
         tx.executeWithoutResult(status -> {
@@ -348,7 +342,7 @@ public class OwnerService {
 
     // ---------------------------------------------------------------- 타입
 
-    public record Target(long id, String name, String host, int port, boolean premium) {
+    public record Target(long id, String name, String host, int port) {
         public String address() {
             return info.mcserver.web.ServerView.displayAddress(host, port);
         }
@@ -380,14 +374,9 @@ public class OwnerService {
             return memberId != null && memberId == ownerId;
         }
 
-        /** 배너는 유료 기간에만 보인다 (기간이 끝나도 지우지는 않음) */
-        public Banner shownBanner(boolean premium) {
-            return premium ? banner : null;
-        }
-
         /** 보여 줄 내용이 있는지 (없으면 "인증된 주인" 표시만) */
-        public boolean hasContent(boolean premium) {
-            return !text.isEmpty() || !links.isEmpty() || shownBanner(premium) != null;
+        public boolean hasContent() {
+            return !text.isEmpty() || !links.isEmpty() || banner != null;
         }
     }
 }

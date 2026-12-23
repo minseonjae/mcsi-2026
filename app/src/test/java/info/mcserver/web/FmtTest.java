@@ -23,13 +23,6 @@ class FmtTest {
     }
 
     @Test
-    void dateIsSeoulCalendarDate() {
-        // 서울 2027-12-11 23:59:59 (관리자 화면이 저장하는 유료 끝 시각)
-        assertThat(fmt.date(java.time.Instant.parse("2027-12-11T14:59:59Z"))).isEqualTo("2027년 12월 11일");
-        assertThat(fmt.date(null)).isEqualTo("-");
-    }
-
-    @Test
     void durationShowsTwoLargestUnits() {
         assertThat(fmt.duration(Duration.ofDays(3).plusHours(4).plusMinutes(59))).isEqualTo("3일 4시간");
         assertThat(fmt.duration(Duration.ofHours(5).plusMinutes(12).plusSeconds(40))).isEqualTo("5시간 12분");

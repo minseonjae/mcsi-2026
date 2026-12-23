@@ -62,11 +62,11 @@ public class PageController {
         model.addAttribute("chartJson", server.checked() ? cache.serverChart(server.id()) : null);
         model.addAttribute("longTerm", cache.longTerm(snap, server));
         model.addAttribute("stats", cache.serverStats(snap, server));
-        // 유료 분석: 무료 서버는 null (화면에는 무엇이 들어 있는지만 안내)
-        model.addAttribute("analytics", cache.analytics(snap, server));
+        // 순위 추이·업데이트 효과: 숨겨 둔 동안에는 null (mcsi.show-trends)
+        model.addAttribute("trends", cache.trends(snap, server));
         // 인증된 주인이 쓴 소개 (주인이 없으면 null). 바로 반영되도록 캐시하지 않고 매번 읽는다
         model.addAttribute("intro", owners.intro(server.id()).orElse(null));
-        // 홍보 배너: 무료 서버는 기본 스타일만, 유료 서버는 스타일을 고를 수 있다
+        // 홍보 배너: 스타일마다 그림과 붙여넣기 코드
         model.addAttribute("promo", PromoBanner.options(server));
         return "server";
     }

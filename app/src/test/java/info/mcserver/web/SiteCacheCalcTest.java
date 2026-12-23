@@ -96,9 +96,9 @@ class SiteCacheCalcTest {
         when(queries.latestGlobal()).thenReturn(Optional.of(new SiteQueries.GlobalPoint(T0, 100, 1)));
         when(queries.servers()).thenReturn(List.of(
                 new StatusRow(1, "밴", "a.example.kr", 25565, true, true, 500, 1000, 1, "Paper", 769, "",
-                        false, false, T0, T0, null, null),
+                        false, false, T0, T0, null),
                 new StatusRow(2, "보통", "b.example.kr", 25565, false, true, 100, 1000, 1, "Paper", 769, "",
-                        false, false, T0, T0, null, null)));
+                        false, false, T0, T0, null)));
         var cache = new SiteCache(queries, Clock.fixed(T0, SEOUL), props, JsonMapper.builder().build());
 
         var snapshot = cache.refresh();
@@ -111,7 +111,7 @@ class SiteCacheCalcTest {
     void versionsLeaveOutBannedServers() {
         ServerView banned = new ServerView(1, "밴", "example.kr", 25565, true,
                 true, true, 1, 10, 1, "Paper", 769, "", false, false,
-                T0, T0, null, null, null, null, null, 0, false, null);
+                T0, T0, null, null, null, null, null, 0);
         List<VersionShare> rows = SiteCache.versions(List.of(banned, server("ok", true, 768, "Paper", null)));
         assertThat(rows).extracting(VersionShare::name).containsExactly("1.21.2-1.21.3");
         assertThat(rows.get(0).servers()).isEqualTo(1);
@@ -214,6 +214,6 @@ class SiteCacheCalcTest {
                 true, online, online ? 1 : null, 10, 1,
                 version, protocol, "", false, false,
                 T0, T0, null, today, null,
-                null, null, 0, false, null);
+                null, null, 0);
     }
 }
