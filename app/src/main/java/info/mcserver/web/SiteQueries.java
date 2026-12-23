@@ -170,15 +170,18 @@ public class SiteQueries {
      * 끝 시각은 마지막 오프라인 다음 확인(= 처음 다시 온라인이 된 확인). 아직 이어지는 중이면 null.
      * 찾는 구간의 첫 확인부터 오프라인이었고 그 확인이 from 무렵(1시간 이내)이면, 실제로는 그 전부터 이어진 장애라
      * 시작 시각을 알 수 없다 (clipped).
+     * 첫 확인 시각은 따로 한 번만 찾는다. 창 함수 MIN(...) OVER () 로 구하면 MariaDB 가 줄마다 구간 전체를 다시 훑어
+     * 줄 수의 제곱으로 느려진다 (30일치에 45초). 그냥 MIN(...) 은 from 의 1ms 아래 자리를 버리고 찾아서 from 보다 앞선 줄이 나올 수 있다.
      */
     public List<Outage> outagesSince(long serverId, Instant from) {
         return jdbc.sql("""
                 SELECT MIN(checked_at) AS start_at, MAX(next_at) AS end_at, SUM(next_at IS NULL) AS open_rows,
-                       MIN(checked_at) = MIN(first_at) AS at_scan_start
+                       MIN(checked_at) = (SELECT checked_at FROM snapshots
+                                          WHERE server_id = :id AND checked_at >= :from
+                                          ORDER BY checked_at LIMIT 1) AS at_scan_start
                 FROM (
                     SELECT checked_at, online,
                            LEAD(checked_at) OVER (ORDER BY checked_at) AS next_at,
-                           MIN(checked_at) OVER () AS first_at,
                            CAST(ROW_NUMBER() OVER (ORDER BY checked_at) AS SIGNED)
                                - CAST(ROW_NUMBER() OVER (PARTITION BY online ORDER BY checked_at) AS SIGNED) AS grp
                     FROM snapshots

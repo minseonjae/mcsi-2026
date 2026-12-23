@@ -1,6 +1,7 @@
 package info.mcserver.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.io.IOException;
 import java.net.URI;
@@ -261,6 +262,29 @@ class WebIntegrationTest {
         // 찾는 구간 첫 확인부터 오프라인이면 그 전부터 이어진 장애 (시작을 모름)
         assertThat(queries.outagesSince(small, utc("2026-12-08T03:02:00Z")))
                 .containsExactly(new SiteQueries.Outage(utc("2026-12-08T03:02:00Z"), null, true));
+        // from 에 1ms 아래 자리가 있어도 (실제 시각은 늘 그렇다) from 앞의 확인을 첫 확인으로 잘못 보지 않는다
+        snapshot(small, "2026-12-08 03:04:00", false);
+        assertThat(queries.outagesSince(small, utc("2026-12-08T03:02:00.000456Z")))
+                .containsExactly(new SiteQueries.Outage(utc("2026-12-08T03:03:00Z"), null, true));
+    }
+
+    /** 30일치 1분 기록도 금방 읽어야 한다. 예전에는 줄 수의 제곱으로 느려져서, 14일치가 쌓였을 때 서버 화면이 9초 걸렸다 (30일치면 45초) */
+    @Test
+    void outageQueryStaysFastWithThirtyDaysOfRecords() {
+        long leaf = jdbc.sql("SELECT id FROM servers WHERE name = '풀잎'").query(Long.class).single();
+        // 2026-11-08 03:01 부터 1분마다 43,000줄. 10,000분마다 3번 연속 오프라인
+        jdbc.sql("""
+                INSERT INTO snapshots (server_id, checked_at, online)
+                SELECT :id, '2026-11-08 03:00:00' + INTERVAL seq MINUTE, seq % 10000 >= 3 FROM seq_1_to_43000
+                """).param("id", leaf).update();
+
+        var outages = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                () -> queries.outagesSince(leaf, NOW_KST_MINUS_30D));
+
+        assertThat(outages).hasSize(5);
+        assertThat(outages.getFirst()).isEqualTo(new SiteQueries.Outage(utc("2026-12-05T21:40:00Z"), utc("2026-12-05T21:43:00Z")));
+        // 찾는 구간의 첫 두 확인부터 오프라인 → 그 전부터 이어진 장애일 수 있어 시작을 모른다
+        assertThat(outages.getLast()).isEqualTo(new SiteQueries.Outage(utc("2026-11-08T03:01:00Z"), utc("2026-11-08T03:03:00Z"), true));
     }
 
     @Test
