@@ -40,6 +40,7 @@ import info.mcserver.TestcontainersConfig;
 import info.mcserver.collector.CollectorService;
 import info.mcserver.member.Member;
 import info.mcserver.member.MemberService;
+import info.mcserver.net.FakeInternet;
 import info.mcserver.owner.OwnerService;
 import info.mcserver.ping.FakeMinecraftServer;
 import info.mcserver.ping.FakeMinecraftServer.Mode;
@@ -86,6 +87,12 @@ class AlertIntegrationTest {
 
         @Bean
         @Primary
+        FakeInternet fakeInternet() {
+            return new FakeInternet();
+        }
+
+        @Bean
+        @Primary
         DiscordClient fakeDiscordClient(JsonMapper json) {
             return DISCORD.client(json, Duration.ofSeconds(2));
         }
@@ -100,6 +107,7 @@ class AlertIntegrationTest {
     @Autowired CollectorService collector;
     @Autowired MutableClock clock;
     @Autowired JsonMapper json;
+    @Autowired FakeInternet internet;
 
     FakeMinecraftServer mc;
     long leaf;
@@ -113,6 +121,7 @@ class AlertIntegrationTest {
         jdbc.sql("DELETE FROM users").update();
         jdbc.sql("DELETE FROM global_snapshots").update();
         clock.set(NOON_KST);
+        internet.set(true);
         DISCORD.reset();
         mc = new FakeMinecraftServer(Mode.MODERN, """
                 {"version": {"name": "Paper 1.21.4", "protocol": 769},
@@ -297,6 +306,25 @@ class AlertIntegrationTest {
         assertThat(DISCORD.requests()).hasSize(3);
     }
 
+    /** 우리 쪽 인터넷이 끊긴 동안에는 멀쩡한 서버의 주인에게 장애 알림도, 나중에 복구 알림도 보내지 않는다 */
+    @Test
+    void ourOwnInternetOutageSendsNothing() throws Exception {
+        alerts.save(a.id(), leaf, URL);
+        round(true);
+        internet.set(false);
+        round(false);
+        round(false);
+        round(false);
+        internet.set(true);
+        round(true);
+        assertThat(DISCORD.requests()).isEmpty();
+
+        // 그 뒤에 진짜로 꺼지면 평소대로 알린다
+        round(false);
+        round(false);
+        assertThat(DISCORD.contents(json)).singleElement().asString().startsWith("🔴");
+    }
+
     @Test
     void newWebhookDuringAnOutageGetsTheOutageOnce() throws Exception {
         alerts.save(a.id(), leaf, URL);
@@ -343,7 +371,7 @@ class AlertIntegrationTest {
         clock.advance(Duration.ofMinutes(1));
         setOnline(false);
         long started = System.nanoTime();
-        var summary = collector.collectOnce(); // 알림은 다른 스레드에서
+        var summary = collector.collectOnce().orElseThrow(); // 알림은 다른 스레드에서
         assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofMillis(1400));
         assertThat(summary.servers()).isEqualTo(1);
         alerts.awaitIdle();

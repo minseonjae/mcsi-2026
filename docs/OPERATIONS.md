@@ -196,6 +196,8 @@ docker compose logs --tail 200 mariadb
 | 문구 | 뜻 |
 |---|---|
 | `previous collect round still running` | 앞 수집이 1분 안에 끝나지 않아 이번 수집을 건너뜀 |
+| `our own internet looks down` | 우리 쪽 인터넷이 끊긴 것으로 보여 이번 수집을 저장하지 않음. 서버 장애로 기록하지 않습니다. |
+| `internet check failed` | 인터넷 확인용 사이트에 접속하지 못했지만, 온라인 서버가 평소의 절반보다 많아 그대로 저장함 (최근에 온라인 서버가 하나도 없었을 때도 저장함). **계속 나오면** `application.yml` 의 `mcsi.collector.internet-check` 에 적힌 주소나 방화벽을 고칩니다. 고칠 수 없으면 값을 비워 확인을 끕니다. 그대로 두면 온라인 서버가 정말로 절반 이상 꺼졌을 때 우리 쪽 문제로 잘못 보고 모든 서버의 기록을 멈춥니다. |
 | `ping hard timeout` | 한 서버의 응답 확인이 15초를 넘어 오프라인으로 처리함 |
 | `blocked non-public address` | 서버 주소가 내부망 IP 로 바뀌어 접속하지 않음 (오프라인 처리) |
 | `member login disabled` | `GOOGLE_*` 키가 없어 회원 로그인이 꺼짐 |
@@ -256,5 +258,5 @@ docker compose logs --tail 200 mariadb
 | 배너 업로드가 실패함 | 앞단 프록시의 요청 크기 제한을 3MB 이상으로 늘립니다. PNG·JPEG·GIF 만 됩니다. |
 | 화면 스크립트·그래프가 안 나옴 | Cloudflare 의 Rocket Loader 같은 기능이 CSP 에 막혔을 수 있습니다. 끄거나 CSP 를 고칩니다. |
 | 새 마인크래프트 버전이 "프로토콜 N" 으로 보임 | `web/ProtocolVersions` 에 새 프로토콜 번호와 버전 이름을 한 줄 더합니다. |
-| 화면에 "수집 지연" | 마지막 수집이 3분 넘게 지났습니다. 앱 로그와 DB 상태를 확인합니다. |
+| 화면에 "수집 지연" | 마지막 수집이 3분 넘게 지났습니다. 앱 로그와 DB 상태를 확인합니다. 로그에 `our own internet looks down` 이 있으면 앱이 도는 곳의 인터넷이나 DNS 문제이고, 다시 되면 수집도 저절로 이어집니다. 그 전부터 `internet check failed` 가 계속 나왔다면 확인용 주소나 방화벽 문제일 수 있습니다. |
 | 홍보 배너의 한글이 깨짐 | 이미지 안에 나눔고딕코딩 글꼴이 깔려야 합니다. `app/Dockerfile` 을 바꾸지 않았는지 확인하고 다시 빌드합니다. |

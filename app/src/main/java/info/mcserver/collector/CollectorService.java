@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -19,6 +21,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import info.mcserver.McsiProperties;
+import info.mcserver.net.InternetCheck;
 import info.mcserver.ping.MinecraftPinger;
 import info.mcserver.ping.PingResult;
 import info.mcserver.server.ServerRepository;
@@ -27,6 +30,9 @@ import info.mcserver.server.ServerRepository.ServerTarget;
 /**
  * 등록된 모든 서버를 한 번 확인하고 결과를 저장한다.
  * 서버마다 가상 스레드 하나를 쓰고, 동시에 확인하는 수는 Semaphore 로 제한한다.
+ *
+ * <p>우리 쪽 인터넷이 끊기면 모든 서버가 응답하지 않는 것으로 보인다. 그대로 저장하면 멀쩡한 서버들에 장애 기록이 남고
+ * 주인에게 알림도 가므로, 그런 회차는 저장하지 않고 넘긴다. 기록이 비어 있는 것만으로는 장애가 되지 않는다.
  */
 @Service
 public class CollectorService {
@@ -35,27 +41,40 @@ public class CollectorService {
 
     private final ServerRepository servers;
     private final MinecraftPinger pinger;
+    private final InternetCheck internet;
     private final StatsWriter writer;
     private final Clock clock;
     private final McsiProperties.Collector props;
     private final ApplicationEventPublisher events;
 
-    public CollectorService(ServerRepository servers, MinecraftPinger pinger, StatsWriter writer,
-                            Clock clock, McsiProperties props, ApplicationEventPublisher events) {
+    public CollectorService(ServerRepository servers, MinecraftPinger pinger, InternetCheck internet,
+                            StatsWriter writer, Clock clock, McsiProperties props, ApplicationEventPublisher events) {
         this.events = events;
         this.servers = servers;
         this.pinger = pinger;
+        this.internet = internet;
         this.writer = writer;
         this.clock = clock;
         this.props = props.collector();
     }
 
-    public RoundSummary collectOnce() {
+    /** 저장한 회차의 요약. 우리 쪽 인터넷이 끊긴 것으로 보여 저장하지 않았으면 비어 있다 */
+    public Optional<RoundSummary> collectOnce() {
         Instant checkedAt = clock.instant().truncatedTo(ChronoUnit.SECONDS);
         long started = System.nanoTime();
 
-        List<ServerTarget> targets = servers.findCollectTargets();
-        List<Collected> results = pingAll(targets);
+        // 서버들을 확인하는 바로 그때의 인터넷 상태를 봐야 하므로 동시에 확인한다
+        var internetWorks = CompletableFuture.supplyAsync(internet::works, Thread::startVirtualThread);
+        List<Collected> results = pingAll(servers.findCollectTargets());
+        if (!internetWorks.join()) {
+            long online = results.stream().filter(c -> c.result().online() && !c.server().banned()).count();
+            int usual = servers.usualOnlineCount();
+            if (usual > 0 && online * 2 <= usual) {
+                log.warn("our own internet looks down: {} servers online, usually {}. round not saved", online, usual);
+                return Optional.empty();
+            }
+            log.warn("internet check failed but {} servers are online (usually {}), round saved", online, usual);
+        }
         StatsWriter.Totals totals = writer.save(checkedAt, results); // 전체 합계는 저장한 값 그대로 (밴 서버 제외)
 
         var summary = new RoundSummary(
@@ -67,7 +86,7 @@ public class CollectorService {
         log.info("collect round: {} servers, {} online, {} players, took {} ms",
                 summary.servers(), summary.onlineServers(), summary.totalPlayers(), summary.took().toMillis());
         events.publishEvent(summary); // 저장(커밋)이 끝난 뒤라 화면 캐시가 새 값을 읽을 수 있다
-        return summary;
+        return Optional.of(summary);
     }
 
     private List<Collected> pingAll(List<ServerTarget> targets) {

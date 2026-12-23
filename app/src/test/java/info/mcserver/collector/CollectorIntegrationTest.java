@@ -13,8 +13,10 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,10 +38,12 @@ import info.mcserver.McsiProperties;
 import info.mcserver.MutableClock;
 import info.mcserver.TestcontainersConfig;
 import info.mcserver.collector.CollectorService.Collected;
+import info.mcserver.net.FakeInternet;
 import info.mcserver.ping.FakeMinecraftServer;
 import info.mcserver.ping.FakeMinecraftServer.Mode;
 import info.mcserver.ping.PingResult;
 import info.mcserver.server.ServerRepository.ServerTarget;
+import info.mcserver.web.SiteQueries;
 
 @SpringBootTest(properties = {
         "mcsi.collector.enabled=false",
@@ -58,6 +62,12 @@ class CollectorIntegrationTest {
         MutableClock testClock() {
             return new MutableClock(BEFORE_MIDNIGHT_KST);
         }
+
+        @Bean
+        @Primary
+        FakeInternet fakeInternet() {
+            return new FakeInternet();
+        }
     }
 
     @Autowired CollectorService collector;
@@ -66,12 +76,15 @@ class CollectorIntegrationTest {
     @Autowired StatsWriter writer;
     @Autowired McsiProperties props;
     @Autowired DataSource dataSource;
+    @Autowired FakeInternet internet;
+    @Autowired SiteQueries queries;
 
     @BeforeEach
     void reset() {
         jdbc.sql("DELETE FROM global_snapshots").update();
         jdbc.sql("DELETE FROM servers").update(); // 나머지 테이블은 FK CASCADE
         clock.set(BEFORE_MIDNIGHT_KST);
+        internet.set(true);
     }
 
     @Test
@@ -80,7 +93,7 @@ class CollectorIntegrationTest {
             long online = addServer("풀잎", "127.0.0.1", mc.port());
             long offline = addServer("꺼짐", "127.0.0.1", closedPort());
 
-            var summary = collector.collectOnce();
+            var summary = collector.collectOnce().orElseThrow();
 
             assertThat(summary.servers()).isEqualTo(2);
             assertThat(summary.onlineServers()).isEqualTo(1);
@@ -227,7 +240,7 @@ class CollectorIntegrationTest {
         long id = addServer("삭제됨", "127.0.0.1", closedPort());
         jdbc.sql("UPDATE servers SET deleted_at = NOW() WHERE id = :id").param("id", id).update();
 
-        assertThat(collector.collectOnce().servers()).isZero();
+        assertThat(collector.collectOnce().orElseThrow().servers()).isZero();
     }
 
     @Test
@@ -238,7 +251,7 @@ class CollectorIntegrationTest {
             long bannedId = addServer("밴서버", "127.0.0.1", banned.port());
             jdbc.sql("UPDATE servers SET banned = TRUE WHERE id = :id").param("id", bannedId).update();
 
-            var summary = collector.collectOnce();
+            var summary = collector.collectOnce().orElseThrow();
 
             assertThat(summary.servers()).isEqualTo(2);
             assertThat(summary.onlineServers()).isEqualTo(1);
@@ -257,7 +270,7 @@ class CollectorIntegrationTest {
         try (var mc = new FakeMinecraftServer(Mode.MODERN, status(2_000_000))) {
             long id = addServer("가짜", "127.0.0.1", mc.port());
 
-            var summary = collector.collectOnce();
+            var summary = collector.collectOnce().orElseThrow();
 
             assertThat(summary.totalPlayers()).isZero();
             assertThat(status(id).get("online")).isEqualTo(false);
@@ -271,8 +284,8 @@ class CollectorIntegrationTest {
         long gone = addServer("지움", "127.0.0.1", closedPort());
         var online = new PingResult(true, 3, 10, 5, "Paper 1.21.4", 769, "x", null, false, PingResult.Method.MODERN);
         var results = List.of(
-                new Collected(new ServerTarget(kept, "남음", "127.0.0.1", 1), online),
-                new Collected(new ServerTarget(gone, "지움", "127.0.0.1", 1), online));
+                new Collected(new ServerTarget(kept, "남음", "127.0.0.1", 1, false), online),
+                new Collected(new ServerTarget(gone, "지움", "127.0.0.1", 1, false), online));
         jdbc.sql("DELETE FROM servers WHERE id = :id").param("id", gone).update(); // 핑하는 사이 완전 삭제
 
         var totals = writer.save(clock.instant(), results);
@@ -280,6 +293,136 @@ class CollectorIntegrationTest {
         assertThat(totals.totalPlayers()).isEqualTo(3);
         assertThat(status(kept).get("players")).isEqualTo(3);
         assertThat(count("global_snapshots")).isEqualTo(1);
+    }
+
+    // ---------------------------------------------------------------- 우리 쪽 인터넷이 끊겼을 때
+
+    /** 2026-12-13 10:56~10:58 에 실제로 있었던 모양: 모두 실패, 한 곳만 응답, 다시 모두 실패. 예전에는 세 곳에 3분 장애가 남았다 */
+    @Test
+    void roundsAreNotSavedWhileOurOwnInternetIsDown() throws IOException {
+        try (var four = new FourServers()) {
+            four.answer(4);
+            assertThat(nextRound()).hasValueSatisfying(r -> assertThat(r.onlineServers()).isEqualTo(4));
+
+            internet.set(false);
+            for (int answering : new int[] {0, 1, 0}) {
+                four.answer(answering);
+                assertThat(nextRound()).as("%d곳만 응답", answering).isEmpty();
+            }
+            // 1분 기록, 하루·시간별 요약, 전체 합계, 지금 상태 모두 끊기기 전 그대로
+            assertThat(count("snapshots")).isEqualTo(4);
+            assertThat(count("global_snapshots")).isEqualTo(1);
+            assertThat(sum("SELECT SUM(checks) FROM daily_stats")).isEqualTo(4);
+            assertThat(sum("SELECT SUM(checks) FROM hourly_stats")).isEqualTo(4);
+            assertThat(sum("SELECT SUM(online) FROM server_status")).isEqualTo(4);
+
+            // 몇 시간 뒤에 돌아와도 이어서 저장하고, 장애는 남지 않는다
+            clock.advance(Duration.ofHours(3));
+            assertThat(nextRound()).isEmpty();
+            internet.set(true);
+            four.answer(4);
+            assertThat(nextRound()).isPresent();
+            assertThat(nextRound()).isPresent();
+            for (long id : four.ids) {
+                assertThat(queries.outagesSince(id, BEFORE_MIDNIGHT_KST)).isEmpty();
+            }
+        }
+    }
+
+    /** 같은 업체를 쓰는 서버들이 함께 멈추는 일은 있다. 우리 쪽 인터넷이 되면 모두 실패해도 그대로 저장한다 */
+    @Test
+    void serversThatReallyStopTogetherAreRecorded() throws IOException {
+        try (var four = new FourServers()) {
+            four.answer(4);
+            nextRound();
+            four.answer(0);
+            Instant stopped = clock.instant().plus(Duration.ofMinutes(1));
+            assertThat(nextRound()).isPresent();
+            assertThat(nextRound()).isPresent();
+
+            for (long id : four.ids) {
+                assertThat(queries.outagesSince(id, BEFORE_MIDNIGHT_KST))
+                        .containsExactly(new SiteQueries.Outage(stopped, null));
+            }
+        }
+    }
+
+    /** 확인하는 사이트만 안 되는 것일 수 있다. 서버가 평소의 절반보다 많이 응답하면 우리 쪽은 되는 것이므로 저장한다 */
+    @Test
+    void roundIsSavedWhenMoreThanHalfOfTheServersAnswer() throws IOException {
+        try (var four = new FourServers()) {
+            four.answer(4);
+            nextRound();
+            internet.set(false);
+            four.answer(3);
+            assertThat(nextRound()).hasValueSatisfying(r -> assertThat(r.onlineServers()).isEqualTo(3));
+            four.answer(2);
+            assertThat(nextRound()).isEmpty();
+        }
+    }
+
+    /** 평소 온라인 수에 밴 서버가 들어 있지 않으므로, 지금 온라인 수에서도 밴 서버는 빼고 견준다 */
+    @Test
+    void bannedServersDoNotHideOurOwnOutage() throws IOException {
+        try (var four = new FourServers()) {
+            jdbc.sql("UPDATE servers SET banned = TRUE WHERE id IN (:ids)").param("ids", four.ids.subList(0, 2)).update();
+            four.answer(4);
+            assertThat(nextRound()).hasValueSatisfying(r -> assertThat(r.onlineServers()).isEqualTo(2));
+            internet.set(false);
+            four.answer(2); // 밴 서버 둘만 응답
+            assertThat(nextRound()).isEmpty();
+        }
+    }
+
+    /** 핑이 끝난 뒤가 아니라 핑과 같은 때에 확인한다. 나중에 확인하면 그사이 인터넷이 돌아왔을 때 끊긴 회차를 저장하게 된다 */
+    @Test
+    void internetIsCheckedWhileTheServersArePinged() throws IOException {
+        try (var silent = new FakeMinecraftServer(Mode.SILENT, "")) {
+            addServer("느림", "127.0.0.1", silent.port()); // 핑이 제한 시간(0.3초)을 다 쓴다
+            assertThat(nextRound()).isPresent();
+            assertThat(Duration.ofNanos(System.nanoTime() - internet.askedAt())).isGreaterThan(Duration.ofMillis(280));
+        }
+    }
+
+    /** 확인은 됐는데 서버는 모두 실패한 회차가 한 번 저장돼도, 그다음 회차에서 여전히 알아챈다 (직전이 아니라 최근 10회차와 비교) */
+    @Test
+    void oneBadRoundDoesNotTurnTheProtectionOff() throws IOException {
+        try (var four = new FourServers()) {
+            four.answer(4);
+            nextRound();
+            four.answer(0);
+            assertThat(nextRound()).isPresent();
+            internet.set(false);
+            assertThat(nextRound()).isEmpty();
+
+            internet.set(true);
+            four.answer(4);
+            nextRound();
+            for (long id : four.ids) {
+                assertThat(queries.outagesSince(id, BEFORE_MIDNIGHT_KST)).isEmpty(); // 한 번 놓친 것은 장애가 아니다
+            }
+        }
+    }
+
+    /** 최근에 온라인인 서버가 없었으면 견줄 것이 없다. 확인이 늘 실패하는 곳에서도 기록은 시작되어야 한다 */
+    @Test
+    void roundIsSavedWhenNoServerHasBeenOnlineLately() throws IOException {
+        try (var four = new FourServers()) {
+            four.answer(0);
+            internet.set(false);
+            assertThat(nextRound()).isPresent(); // 맨 처음
+
+            // 온라인이던 서버들이 아예 문을 닫은 뒤: 온라인이 0 인 회차가 10번 저장되면 그때부터 평소가 0 이다
+            internet.set(true);
+            four.answer(4);
+            nextRound();
+            four.answer(0);
+            for (int i = 0; i < 10; i++) {
+                nextRound();
+            }
+            internet.set(false);
+            assertThat(nextRound()).isPresent();
+        }
     }
 
     @Test
@@ -433,6 +576,38 @@ class CollectorIntegrationTest {
 
     // ---------------------------------------------------------------- helpers
 
+    private Optional<CollectorService.RoundSummary> nextRound() {
+        clock.advance(Duration.ofMinutes(1));
+        return collector.collectOnce();
+    }
+
+    /** 온라인 서버 4곳 (운영 중인 사이트와 같은 수) */
+    private class FourServers implements AutoCloseable {
+        final List<FakeMinecraftServer> servers = new ArrayList<>();
+        final List<Long> ids = new ArrayList<>();
+
+        FourServers() throws IOException {
+            for (int i = 1; i <= 4; i++) {
+                servers.add(new FakeMinecraftServer(Mode.MODERN, status(i)));
+                ids.add(addServer("서버" + i, "127.0.0.1", servers.getLast().port()));
+            }
+        }
+
+        /** 앞에서부터 n 곳만 응답한다 */
+        void answer(int n) {
+            for (int i = 0; i < servers.size(); i++) {
+                servers.get(i).setAnswering(i < n);
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            for (var s : servers) {
+                s.close();
+            }
+        }
+    }
+
     private void runMigration(String file) throws SQLException {
         try (Connection c = dataSource.getConnection()) {
             ScriptUtils.executeSqlScript(c, new ClassPathResource("db/migration/" + file));
@@ -509,6 +684,10 @@ class CollectorIntegrationTest {
         return jdbc.sql("SELECT * FROM daily_stats WHERE server_id = :id AND stat_date = :d")
                 .param("id", serverId).param("d", date)
                 .query().singleRow();
+    }
+
+    private long sum(String sql) {
+        return jdbc.sql(sql).query(Long.class).single();
     }
 
     private long count(String table) {

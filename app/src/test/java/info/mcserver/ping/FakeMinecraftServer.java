@@ -36,6 +36,7 @@ public class FakeMinecraftServer implements AutoCloseable {
     private final ServerSocket socket;
     private final Mode mode;
     private volatile String statusJson;
+    private volatile boolean answering = true;
     private volatile String legacyText = "§1\0" + "61\0" + "1.5.2\0" + "§a옛날 서버\0" + "3\0" + "20";
     private final Thread acceptor;
 
@@ -49,6 +50,11 @@ public class FakeMinecraftServer implements AutoCloseable {
     /** 다음 접속부터 이 상태 JSON 으로 응답 (접속자 수 변화 테스트용) */
     public void setStatusJson(String statusJson) {
         this.statusJson = statusJson;
+    }
+
+    /** false 면 접속하자마자 끊는다. 꺼진 서버처럼 보이지만 같은 포트로 다시 켤 수 있다 */
+    public void setAnswering(boolean answering) {
+        this.answering = answering;
     }
 
     /** 옛날 방식 응답 글자를 바꾼다 (이상한 값 테스트용) */
@@ -73,6 +79,9 @@ public class FakeMinecraftServer implements AutoCloseable {
 
     private void handle(Socket client) {
         try (client) {
+            if (!answering) {
+                return;
+            }
             var in = new DataInputStream(client.getInputStream());
             OutputStream out = client.getOutputStream();
             int first = in.readUnsignedByte();

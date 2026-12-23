@@ -72,8 +72,11 @@ mcsi:
   collector:
     enabled: true         # false 면 주기 수집을 끔 (테스트용)
     interval: PT1M        # 수집 주기
-    timeout: PT3S         # 서버 1곳 접속/응답 제한 시간
+    timeout: PT3S         # 서버 1곳 접속/응답 제한 시간. 아래 인터넷 확인에도 쓴다
     concurrency: 64       # 동시에 확인할 서버 수
+    # 우리 쪽 인터넷 확인. 수집할 때마다 여기에도 접속해 본다. 접속된 곳이 절반 이하이고 온라인 서버도 평소의 절반 이하면,
+    # 서버가 아니라 우리 쪽이 끊긴 것으로 보아 그 회차는 저장하지 않는다. 비우면 확인하지 않고 늘 저장한다
+    internet-check: www.google.com:443, www.cloudflare.com:443, www.naver.com:443
     snapshot-retention: P30D # snapshots 보관 기간 (daily_stats 는 영구)
     history-retention: P400D # 시간별 요약·버전/MOTD 기록 보관 기간 (화면에 보이는 1년 + 여유)
   visitors:

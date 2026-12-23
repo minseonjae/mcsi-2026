@@ -10,6 +10,7 @@ import info.mcserver.add.AttemptLimiter;
 import info.mcserver.alert.DiscordClient;
 import info.mcserver.ping.JndiSrvResolver;
 import info.mcserver.net.AddressPolicy;
+import info.mcserver.net.InternetCheck;
 import info.mcserver.ping.MinecraftPinger;
 import info.mcserver.ping.SrvResolver;
 import tools.jackson.databind.json.JsonMapper;
@@ -53,6 +54,11 @@ public class AppConfig {
         return props.security() != null && props.security().allowLoopback()
                 ? AddressPolicy.allowingLoopback()
                 : AddressPolicy.publicOnly();
+    }
+
+    @Bean
+    InternetCheck internetCheck(McsiProperties props) {
+        return new InternetCheck(props.collector().internetCheck(), props.collector().timeout());
     }
 
     @Bean

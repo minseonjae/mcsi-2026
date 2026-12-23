@@ -18,7 +18,7 @@
 | (최상위) | 앱 시작, 설정, 공용 빈 | `McsiApplication`, `McsiProperties`, `AppConfig` |
 | `collector` | 1분마다 수집, DB 저장, 오래된 기록 정리 | `CollectorScheduler`, `CollectorService`, `StatsWriter` |
 | `ping` | 마인크래프트 서버 핑 (SRV, 신형·구형 프로토콜) | `MinecraftPinger`, `JndiSrvResolver`, `ChatText`, `PingResult` |
-| `net` | 사설·내부망 주소 차단 (SSRF 방어) | `AddressPolicy` |
+| `net` | 사설·내부망 주소 차단 (SSRF 방어), 우리 쪽 인터넷 확인 | `AddressPolicy`, `InternetCheck` |
 | `server` | 수집 대상 조회 | `ServerRepository` |
 | `web` | 공개 화면, 캐시, 통계 계산, 배너 그림 | `PageController`, `SiteCache`, `SiteQueries`, `ServerStats`, `ReportCard`, `ServerTrends`, `MotdHtml`, `PromoBanner` |
 | `web.visitor` | 방문자 수 세기 | `VisitorInterceptor`, `VisitorCounter` |
@@ -54,6 +54,7 @@ CollectorScheduler.collect()           1분마다 (시작 10초 뒤 첫 회)
   └ CollectorService.collectOnce()
       1. 대상 조회: 지워지지 않은 서버 전부 (밴 서버도 포함)
       2. pingAll: 서버마다 가상 스레드, 동시에 최대 64개
+         InternetCheck.works(): 같은 때에 우리 쪽 인터넷도 확인. 끊긴 것으로 보이면 저장하지 않고 끝
       3. StatsWriter.save(): 한 트랜잭션으로 저장
       4. 커밋 뒤 RoundSummary 이벤트 발행
            ├ SiteCache.onRound()      캐시 새로 만들기
@@ -62,6 +63,17 @@ CollectorScheduler.collect()           1분마다 (시작 10초 뒤 첫 회)
 
 - 앞 회차가 아직 끝나지 않았으면 이번 회차는 건너뜁니다 (경고 로그).
 - 회차 안에서 예외가 나도 로그만 남기고 다음 회차는 그대로 돕니다.
+
+#### 우리 쪽 인터넷이 끊겼을 때 (`net/InternetCheck`)
+
+우리 쪽이 끊기면 모든 서버가 응답하지 않는 것으로 보입니다. 그대로 저장하면 멀쩡한 서버에 장애 기록이 남고 주인에게 알림이 갑니다. 그래서 수집할 때마다 잘 알려진 사이트 세 곳(`mcsi.collector.internet-check`)에도 접속만 해 봅니다.
+
+- 이름 찾기와 접속이 합쳐서 3초(`mcsi.collector.timeout`) 안에 끝난 곳이 절반을 넘으면 정상입니다. 이름으로 접속하므로 DNS 가 안 되는 것도 끊긴 것으로 봅니다.
+- **인터넷 확인이 실패했고, 온라인 서버도 평소의 절반 이하일 때만** 그 회차를 저장하지 않습니다. 평소는 최근 저장한 10회차 중 가장 많았던 온라인 서버 수입니다. 그 10회차에 온라인 서버가 하나도 없었으면 견줄 것이 없으므로 저장합니다.
+- 인터넷 확인은 실패했는데 온라인 서버가 평소의 절반보다 많으면 저장하고 경고 로그를 남깁니다. 확인용 사이트 쪽만 안 되는 것으로 봅니다.
+- 인터넷 확인이 성공하면 서버가 모두 실패해도 그대로 저장합니다. 같은 업체를 쓰는 서버들이 함께 멈추는 일이 있기 때문입니다.
+- 저장하지 않은 회차는 기록이 빈 구간이 됩니다. 장애와 가동률에 들어가지 않고 알림도 가지 않습니다. 다만 빈 구간의 바로 앞과 뒤에 모두 오프라인이던 서버는 그 사이도 꺼져 있던 것으로 봅니다.
+- 그래프는 한 칸(24시간 그래프는 5분)이 통째로 비어야 끊겨 보입니다. 화면은 마지막 상태를 그대로 보여 주다가 3분이 지나면 "수집 지연"을 함께 보여 줍니다.
 
 #### 핑 한 번 (`MinecraftPinger.ping`)
 
@@ -404,8 +416,8 @@ cd app
 - **통합 테스트** (Spring + Testcontainers): `McsiApplicationTests`, `CollectorIntegrationTest`, `WebIntegrationTest`, `TrendsIntegrationTest`, `PromoIntegrationTest`, `AddAndAdminIntegrationTest`, `MemberIntegrationTest`, `OwnerIntegrationTest`, `AlertIntegrationTest`
 - **단위 테스트** (Docker 불필요): 핑, 주소 차단, 입력 검사, MOTD 변환, 통계 계산, 배너, 암호화 등
 - `TestcontainersConfig` 가 컨테이너 하나를 띄우고, Spring 컨텍스트마다 새 DB(`mcsi_test_N`)를 만듭니다.
-- `src/test/resources/application.properties` 가 수집기를 끄고(`mcsi.collector.enabled=false`) 루프백을 허용합니다.
-- 외부 서비스에는 접속하지 않습니다. 가짜 마인크래프트 서버(`FakeMinecraftServer`), 가짜 디스코드(`FakeDiscord`), KISA·Turnstile 흉내 HTTP 서버, 시간을 조절하는 `MutableClock` 을 씁니다.
+- `src/test/resources/application.properties` 가 수집기와 우리 쪽 인터넷 확인을 끄고(`mcsi.collector.enabled=false`, `mcsi.collector.internet-check=`) 루프백을 허용합니다.
+- 외부 서비스에는 접속하지 않습니다. 가짜 마인크래프트 서버(`FakeMinecraftServer`), 가짜 디스코드(`FakeDiscord`), 우리 쪽 인터넷을 끊고 잇는 `FakeInternet`, KISA·Turnstile 흉내 HTTP 서버, 시간을 조절하는 `MutableClock` 을 씁니다.
 
 ---
 

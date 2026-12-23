@@ -2,6 +2,7 @@ package info.mcserver;
 
 import java.time.Duration;
 import java.time.ZoneId;
+import java.util.List;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
@@ -9,6 +10,7 @@ import org.springframework.validation.annotation.Validated;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 
 /**
  * application.yml 의 {@code mcsi.*} 설정. 꼭 있어야 하는 값이 빠지면 앱이 시작하지 않는다.
@@ -25,9 +27,13 @@ public record McsiProperties(@NotNull ZoneId zone, @NotNull @Valid Collector col
     /**
      * @param snapshotRetention 1분 기록 보관 기간
      * @param historyRetention  시간별 요약·버전/MOTD 기록 보관 기간 (화면에 보이는 1년 + 여유)
+     * @param internetCheck     우리 쪽 인터넷이 되는지 볼 때 접속해 보는 곳 ("주소:포트"). 값을 비우면 확인하지 않는다
+     *                          (설정이 아예 없으면 시작하지 않는다. 이름을 잘못 적어 모르는 사이 꺼지지 않게)
      */
     public record Collector(@NotNull Duration interval, @NotNull Duration timeout, @Min(1) int concurrency,
-                            @NotNull Duration snapshotRetention, @NotNull Duration historyRetention) {
+                            @NotNull Duration snapshotRetention, @NotNull Duration historyRetention,
+                            @NotNull List<@Pattern(regexp = "[^:\\s]+:\\d{1,5}",
+                                    message = "\"주소:포트\" 형식이어야 합니다") String> internetCheck) {
     }
 
     /** @param legacyTotal 옛 사이트에서 이어받는 누적 방문자 수 */
